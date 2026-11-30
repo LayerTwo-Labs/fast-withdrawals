@@ -126,7 +126,9 @@ jobs:
 
   integration:
     name: Integration tests
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: on 26.04, SoftHSM reports itself already
+    # initialized on our first C_Initialize.
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     # Same image as docker-compose.yml. The tests connect at the default
     # 127.0.0.1:5432.
