@@ -106,6 +106,8 @@ jobs:
             flags: ""
           - name: -gcp image
             flags: --features "fastwithdraw-api/gcp-kms fastwithdraw-api/gcp-auth fastwithdraw-wallet/gcp-kms"
+          - name: -aws image
+            flags: --features "fastwithdraw-api/aws-kms fastwithdraw-api/aws-rds fastwithdraw-wallet/aws-kms fastwithdraw-wallet/aws-rds"
           - name: all features
             flags: --all-features
     steps:
@@ -124,8 +126,24 @@ jobs:
 
   integration:
     name: Integration tests
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: on 26.04, SoftHSM reports itself already
+    # initialized on our first C_Initialize.
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
+    # Same image as docker-compose.yml. The tests connect at the default
+    # 127.0.0.1:5432.
+    services:
+      postgres:
+        image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -143,22 +161,11 @@ jobs:
         with:
           path: .integration-deps
           key: integration-deps-${{ runner.os }}-${{ hashFiles('rust/scripts/setup_integration_tests.sh') }}
-      - name: Cache Postgres binaries
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.theseus
-          key: postgresql-embedded-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
-      # Built in a step of its own, so dependency build scripts don't see the
-      # token below.
       - name: Download dependencies and build
         run: |
           ./scripts/setup_integration_tests.sh
           cargo build --locked --bins --example integration_tests
       - name: Run integration tests
-        env:
-          # postgresql_embedded fetches Postgres from GitHub releases. The
-          # harness doesn't pass it on to the processes under test.
-          GITHUB_TOKEN: ${{ github.token }}
         run: ./scripts/run_integration_tests.sh
       - name: Upload process logs
         if: failure()
@@ -204,3 +211,37 @@ jobs:
           FASTWITHDRAW_KMS_TX_KEY: ${{ vars.FASTWITHDRAW_KMS_TX_KEY }}
           FASTWITHDRAW_KMS_QUOTE_KEY: ${{ vars.FASTWITHDRAW_KMS_QUOTE_KEY }}
         run: cargo test -p fastwithdraw-signer --features gcp-kms --locked -- --ignored real_kms
+
+  # Against real AWS KMS keys, under the same rules as real-kms: only when the
+  # repository is configured with a role and the two key ARNs, and only on
+  # master or by hand. The role's trust policy must restrict GitHub's OIDC
+  # tokens to this repository (and ideally refs/heads/master), and the role
+  # may only sign with test-only keys.
+  real-aws-kms:
+    name: Signers against AWS KMS
+    if: >-
+      vars.AWS_KMS_TEST_ROLE_ARN != '' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/master') ||
+       github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_KMS_TEST_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_KMS_TEST_REGION }}
+      - name: Install toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+      - name: Run the ignored real-AWS-KMS test
+        env:
+          FASTWITHDRAW_AWS_KMS_TX_KEY: ${{ vars.FASTWITHDRAW_AWS_KMS_TX_KEY }}
+          FASTWITHDRAW_AWS_KMS_QUOTE_KEY: ${{ vars.FASTWITHDRAW_AWS_KMS_QUOTE_KEY }}
+        run: cargo test -p fastwithdraw-signer --features aws-kms --locked -- --ignored real_aws_kms

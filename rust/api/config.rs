@@ -9,6 +9,11 @@ pub struct KeyConfig {
     #[cfg(feature = "gcp-kms")]
     #[arg(long, env = "API_KMS_KEY_VERSION")]
     pub kms_key_version: Option<String>,
+    /// AWS KMS key ID or ARN (not an alias) of an `ECC_NIST_EDWARDS25519`
+    /// key.
+    #[cfg(feature = "aws-kms")]
+    #[arg(long, env = "API_AWS_KMS_KEY_ID")]
+    pub aws_kms_key_id: Option<String>,
     /// Hex Ed25519 secret key. Development and tests only.
     #[arg(long, env = "API_LOCAL_KEY")]
     pub local_key: Option<String>,
@@ -20,9 +25,19 @@ pub struct Config {
     #[arg(long, env = "LISTEN", default_value = "127.0.0.1:8080")]
     pub listen: SocketAddr,
     /// Postgres URL. On Cloud Run, the Cloud SQL Auth Proxy sidecar with
-    /// automatic IAM login, so no password.
+    /// automatic IAM login; on AWS, the RDS endpoint with the IAM database
+    /// user (`DATABASE_RDS_IAM_AUTH`). Either way, no password.
     #[arg(long, env = "DATABASE_URL")]
     pub database_url: String,
+    /// Log in with RDS IAM auth tokens as `DATABASE_URL`'s user, which then
+    /// has no password (AWS). Needs the `aws-rds` feature, and TLS.
+    #[arg(long, env = "DATABASE_RDS_IAM_AUTH", default_value_t = false)]
+    pub database_rds_iam_auth: bool,
+    /// PEM CA certificates the database's TLS certificate must chain to, eg.
+    /// the RDS region's bundle. With it, TLS is required and the server's
+    /// name verified (`sslmode=verify-full`).
+    #[arg(long, env = "DATABASE_CA_PEM")]
+    pub database_ca_pem: Option<String>,
     /// L1 network, for validating payout addresses; ECX mainnet is `bitcoin`.
     #[arg(long, env = "API_NETWORK", default_value = "bitcoin")]
     pub network: bitcoin::Network,
@@ -45,6 +60,11 @@ pub struct Config {
     /// Authenticate to the wallet with Google ID tokens (Cloud Run).
     #[arg(long, env = "WALLET_ID_TOKEN_AUTH", default_value_t = false)]
     pub wallet_id_token_auth: bool,
+    /// Authenticate to the wallet with this bearer token, its
+    /// `WALLET_API_TOKEN`: where the wallet checks tokens rather than Cloud
+    /// Run IAM, eg. on AWS. Not with `WALLET_ID_TOKEN_AUTH`.
+    #[arg(long, env = "WALLET_TOKEN", hide_env_values = true)]
+    pub wallet_token: Option<String>,
     /// Lets the operator (and a scheduler without ID tokens) call the internal
     /// service, eg. `Tick`, or `ListPaidIndexes` for sweeping, with
     /// `Authorization: Bearer <token>`.
@@ -82,6 +102,16 @@ pub struct Config {
     /// Every tick checks each watched address.
     #[arg(long, env = "MAX_WATCHED_QUOTES", default_value_t = 100_000)]
     pub max_watched_quotes: u64,
+    /// The header the load balancer puts the client's address in; its last
+    /// value counts, so a client-sent one in front of the load balancer's is
+    /// ignored. `X-Client-IP` behind Google's load balancer (its
+    /// `custom_request_headers`), `X-Forwarded-For` behind an AWS ALB, which
+    /// appends to it. Without the header, the TCP peer counts. Only requests
+    /// carrying it are treated as coming through the load balancer, so not
+    /// `X-Forwarded-For` with scheduler ID tokens: Cloud Run sets it on every
+    /// request, including the scheduler's direct ones.
+    #[arg(long, env = "API_CLIENT_IP_HEADER", default_value = "x-client-ip")]
+    pub client_ip_header: http::HeaderName,
     /// Requests per second per client IP, and burst.
     #[arg(long, env = "RATE_LIMIT", default_value_t = 5.0)]
     pub rate_limit: f64,

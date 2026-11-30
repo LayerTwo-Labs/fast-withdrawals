@@ -1,19 +1,25 @@
 //! Signing keys for payouts (secp256k1 ECDSA) and quotes (Ed25519).
 //!
-//! Production keys live in Google Cloud KMS (the `gcp-kms` feature) or, for
-//! payouts, a PKCS#11 HSM; local keys are for development and tests. Every
-//! implementation verifies its own signature before returning it, so a faulty
-//! backend can't produce an invalid payout or quote.
+//! Production keys live in Google Cloud KMS (the `gcp-kms` feature), AWS KMS
+//! (`aws-kms`) or, for payouts, a PKCS#11 HSM; local keys are for development
+//! and tests. Every implementation verifies its own signature before
+//! returning it, so a faulty backend can't produce an invalid payout or quote.
 
+#[cfg(feature = "aws-kms")]
+mod aws;
 #[cfg(feature = "gcp-kms")]
 mod kms;
 pub mod pkcs11;
+#[cfg(any(feature = "gcp-kms", feature = "aws-kms"))]
+mod spki;
 
 use async_trait::async_trait;
 use bitcoin::secp256k1::{self, Message, Secp256k1, ecdsa};
 use ed25519_dalek::{Signer as _, Verifier as _};
 use thiserror::Error;
 
+#[cfg(feature = "aws-kms")]
+pub use aws::{AwsKmsQuoteSigner, AwsKmsTxSigner, aws_kms_client};
 #[cfg(feature = "gcp-kms")]
 pub use kms::{KmsQuoteSigner, KmsTxSigner};
 pub use pkcs11::Pkcs11TxSigner;

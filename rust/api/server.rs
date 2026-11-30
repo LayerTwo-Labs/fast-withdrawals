@@ -40,7 +40,7 @@ use crate::{
     auth::{InternalAuth, SchedulerIdentity},
     service::{Error, Parts, Policy, SIDECHAIN, Service},
     store::{self, Status},
-    wallet_client::WalletClient,
+    wallet_client::{WalletAuth, WalletClient},
 };
 
 impl From<Error> for ConnectError {
@@ -229,9 +229,6 @@ impl FastWithdrawalService for Handler {
     }
 }
 
-/// Set by the load balancer from `{client_ip_address}`.
-pub(crate) const CLIENT_IP_HEADER: &str = "x-client-ip";
-
 /// Rate-limit key: the address, or its /64 for IPv6, since one host
 /// typically controls a whole /64.
 fn rate_key(ip: IpAddr) -> IpAddr {
@@ -292,13 +289,20 @@ impl RateLimiter {
     }
 }
 
-/// The client IP: the load balancer's `X-Client-IP`, else the TCP peer. The
+/// The rate limiter, and where the client's address is read from.
+pub struct Edge {
+    pub limiter: RateLimiter,
+    /// See [`Config::client_ip_header`].
+    pub client_ip_header: http::HeaderName,
+}
+
+/// The client IP: from the load balancer's header, else the TCP peer. The
 /// last value wins, whether in a later header line or after a comma, in case
 /// a client-sent header survives in front of the load balancer's.
-fn client_ip(request: &Request) -> Option<IpAddr> {
+fn client_ip(request: &Request, header: &http::HeaderName) -> Option<IpAddr> {
     request
         .headers()
-        .get_all(CLIENT_IP_HEADER)
+        .get_all(header)
         .iter()
         .next_back()
         .and_then(|value| value.to_str().ok())
@@ -316,19 +320,15 @@ fn client_ip(request: &Request) -> Option<IpAddr> {
 #[derive(Clone, Debug)]
 struct ClientKey(String);
 
-async fn rate_limit(
-    State(limiter): State<Arc<RateLimiter>>,
-    mut request: Request,
-    next: Next,
-) -> Response {
-    let ip = client_ip(&request);
+async fn rate_limit(State(edge): State<Arc<Edge>>, mut request: Request, next: Next) -> Response {
+    let ip = client_ip(&request, &edge.client_ip_header);
     if let Some(ip) = ip {
         request
             .extensions_mut()
             .insert(ClientKey(rate_key(ip).to_string()));
     }
     if let Some(ip) = ip
-        && !limiter.allow(ip, Instant::now())
+        && !edge.limiter.allow(ip, Instant::now())
     {
         let mut response = (StatusCode::TOO_MANY_REQUESTS, "rate limit exceeded").into_response();
         response
@@ -390,6 +390,13 @@ async fn signer(config: &Config) -> anyhow::Result<Arc<dyn QuoteSigner>> {
             KmsQuoteSigner::new(client, key_version.clone()).await?,
         ));
     }
+    #[cfg(feature = "aws-kms")]
+    if let Some(key_id) = &config.key.aws_kms_key_id {
+        let client = fastwithdraw_signer::aws_kms_client().await;
+        return Ok(Arc::new(
+            fastwithdraw_signer::AwsKmsQuoteSigner::new(client, key_id.clone()).await?,
+        ));
+    }
     let hex_key = config
         .key
         .local_key
@@ -421,17 +428,13 @@ pub async fn service(config: &Config) -> anyhow::Result<Service> {
         config.thunder_confirmations <= config.thunder_scan_depth,
         "THUNDER_CONFIRMATIONS must not exceed THUNDER_SCAN_DEPTH"
     );
-    let db = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(5)
-        .connect(&config.database_url)
-        .await
-        .context("connect to Postgres")?;
+    let db = connect_db(config, 5).await.context("connect to Postgres")?;
     store::migrate(&db).await.context("migrate")?;
     Ok(Service::new(Parts {
         db,
         thunder: thunder::Client::new(&config.thunder_url, config.thunder_scan_depth),
         xpub: config.thunder_xpub,
-        wallet: WalletClient::new(&config.wallet_url, config.wallet_id_token_auth)?,
+        wallet: WalletClient::new(&config.wallet_url, wallet_auth(config)?)?,
         signer: signer(config).await?,
         network: config.network,
         policy,
@@ -447,7 +450,7 @@ const PUBLIC_DESCRIPTORS: &[u8] = fastwithdraw_proto::v1::FILE_DESCRIPTOR_SET_BY
 /// before it is read in full.
 const MAX_MESSAGE_BYTES: usize = 64 << 10;
 
-fn app(service: Arc<Service>, limiter: Arc<RateLimiter>, auth: InternalAuth) -> axum::Router {
+fn app(service: Arc<Service>, edge: Arc<Edge>, auth: InternalAuth) -> axum::Router {
     let router = Arc::new(Handler(Arc::clone(&service))).register(connectrpc::Router::new());
     let reflector = connectrpc_reflection::Reflector::from_descriptor_set_bytes(PUBLIC_DESCRIPTORS)
         .expect("embedded descriptor set");
@@ -462,17 +465,51 @@ fn app(service: Arc<Service>, limiter: Arc<RateLimiter>, auth: InternalAuth) -> 
         );
     let public = axum::Router::new()
         .fallback_service(connect)
-        .layer(axum::middleware::from_fn_with_state(limiter, rate_limit));
+        .layer(axum::middleware::from_fn_with_state(edge, rate_limit));
     axum::Router::new()
         .route("/healthz", axum::routing::get(|| async { "ok" }))
         .merge(public)
         .layer(axum::middleware::from_fn(security_headers))
 }
 
+/// Checked here rather than as a clap conflict, which would also refuse an
+/// explicit `WALLET_ID_TOKEN_AUTH=false`.
+fn wallet_auth(config: &Config) -> anyhow::Result<WalletAuth> {
+    Ok(match (&config.wallet_token, config.wallet_id_token_auth) {
+        (Some(_), true) => anyhow::bail!("set WALLET_TOKEN or WALLET_ID_TOKEN_AUTH, not both"),
+        (Some(token), false) => WalletAuth::Token(token.clone()),
+        (None, true) => WalletAuth::IdToken,
+        (None, false) => WalletAuth::None,
+    })
+}
+
+/// The database pool: `DATABASE_URL` as given, or logging in with RDS IAM
+/// auth tokens (`DATABASE_RDS_IAM_AUTH`).
+async fn connect_db(config: &Config, max_connections: u32) -> anyhow::Result<sqlx::PgPool> {
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
+    let mut options: PgConnectOptions = config.database_url.parse().context("DATABASE_URL")?;
+    if let Some(pem) = &config.database_ca_pem {
+        options = options
+            .ssl_mode(PgSslMode::VerifyFull)
+            .ssl_root_cert_from_pem(pem.clone().into_bytes());
+    }
+    let pool = PgPoolOptions::new().max_connections(max_connections);
+    if config.database_rds_iam_auth {
+        #[cfg(feature = "aws-rds")]
+        return fastwithdraw_aws::rds::connect(pool, options).await;
+        #[cfg(not(feature = "aws-rds"))]
+        anyhow::bail!("DATABASE_RDS_IAM_AUTH needs the aws-rds feature");
+    }
+    Ok(pool.connect_with(options).await?)
+}
+
 /// Serves the API until the process receives SIGINT or SIGTERM.
 pub async fn run(config: Config) -> anyhow::Result<()> {
     let service = Arc::new(service(&config).await?);
-    let limiter = Arc::new(RateLimiter::new(config.rate_limit, config.rate_burst));
+    let edge = Arc::new(Edge {
+        limiter: RateLimiter::new(config.rate_limit, config.rate_burst),
+        client_ip_header: config.client_ip_header.clone(),
+    });
     let scheduler = match (&config.scheduler_audience, &config.scheduler_email) {
         (Some(audience), Some(email)) => Some(SchedulerIdentity {
             audience: audience.clone(),
@@ -482,12 +519,22 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         (None, None) => None,
         _ => anyhow::bail!("set both API_SCHEDULER_AUDIENCE and API_SCHEDULER_EMAIL, or neither"),
     };
-    let auth = InternalAuth::new(config.internal_token.clone(), scheduler)?;
+    // Cloud Run sets it on every request: the scheduler's direct calls would
+    // look like they came through the load balancer, and its tokens be refused.
+    anyhow::ensure!(
+        scheduler.is_none() || config.client_ip_header.as_str() != "x-forwarded-for",
+        "API_CLIENT_IP_HEADER can't be X-Forwarded-For with scheduler ID tokens"
+    );
+    let auth = InternalAuth::new(
+        config.internal_token.clone(),
+        scheduler,
+        config.client_ip_header.clone(),
+    )?;
     let listener = tokio::net::TcpListener::bind(config.listen).await?;
     tracing::info!("listening on {}", config.listen);
     axum::serve(
         listener,
-        app(service, limiter, auth).into_make_service_with_connect_info::<SocketAddr>(),
+        app(service, edge, auth).into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(shutdown())
     .await?;

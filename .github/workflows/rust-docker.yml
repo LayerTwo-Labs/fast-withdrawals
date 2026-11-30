@@ -35,7 +35,8 @@ jobs:
   #
   # Each image comes in one variant per platform: the plain tag has no cloud
   # SDKs (PKCS#11 and local keys, eg. for bare metal); `-gcp` adds Google
-  # Cloud KMS and verifying Cloud Scheduler's ID tokens.
+  # Cloud KMS and verifying Cloud Scheduler's ID tokens; `-aws` adds AWS KMS
+  # and RDS IAM logins.
   build:
     name: Build ${{ matrix.target }}${{ matrix.variant.suffix }} (${{ matrix.platform }})
     strategy:
@@ -49,6 +50,8 @@ jobs:
           # the same sets, so keep them in step.
           - suffix: -gcp
             features: fastwithdraw-api/gcp-kms fastwithdraw-api/gcp-auth fastwithdraw-wallet/gcp-kms
+          - suffix: -aws
+            features: fastwithdraw-api/aws-kms fastwithdraw-api/aws-rds fastwithdraw-wallet/aws-kms fastwithdraw-wallet/aws-rds
         platform: [linux/amd64, linux/arm64]
         include:
           - platform: linux/amd64
@@ -112,7 +115,7 @@ jobs:
       matrix:
         target: [api, wallet]
         # The build matrix's variant suffixes.
-        variant: ["", -gcp]
+        variant: ["", -gcp, -aws]
     runs-on: ubuntu-latest
     permissions:
       packages: write
@@ -121,7 +124,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/digests
           # PLATFORM_PAIR starts with "linux-", so the plain variant's pattern
-          # doesn't also match -gcp digests.
+          # doesn't also match -gcp or -aws digests.
           pattern: digests-${{ matrix.target }}${{ matrix.variant }}-linux-*
           merge-multiple: true
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0

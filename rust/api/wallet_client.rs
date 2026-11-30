@@ -1,6 +1,6 @@
 //! Client for the internal wallet service. On Cloud Run, requests carry a
 //! Google ID token for the `api` service account, which `wallet` requires
-//! through IAM.
+//! through IAM; elsewhere, eg. on AWS, a bearer token the wallet checks.
 
 use std::{
     sync::Arc,
@@ -61,9 +61,27 @@ impl IdTokens {
     }
 }
 
+/// How the api proves itself to the wallet.
+#[derive(Clone, Debug, Default)]
+pub enum WalletAuth {
+    #[default]
+    None,
+    /// Google ID tokens from the metadata server, with the wallet's URL as
+    /// the audience.
+    IdToken,
+    /// A fixed bearer token: the wallet's `WALLET_API_TOKEN`.
+    Token(String),
+}
+
+enum Credentials {
+    None,
+    IdTokens(IdTokens),
+    Token(http::HeaderValue),
+}
+
 pub struct WalletClient {
     client: WalletServiceClient<HttpClient>,
-    id_tokens: Option<IdTokens>,
+    credentials: Credentials,
     /// Every quote checks the balance; the wallet syncs from Esplora for it.
     status: Mutex<Option<(WalletStatus, Instant)>>,
     /// Fixed by the payout key, so kept once fetched.
@@ -86,8 +104,7 @@ pub struct WalletStatus {
 const BALANCE_TTL: Duration = Duration::from_secs(10);
 
 impl WalletClient {
-    /// `id_token_auth` attaches Google ID tokens with `url` as the audience.
-    pub fn new(url: &str, id_token_auth: bool) -> anyhow::Result<Self> {
+    pub fn new(url: &str, auth: WalletAuth) -> anyhow::Result<Self> {
         let uri: http::Uri = url.parse()?;
         let transport = if uri.scheme_str() == Some("https") {
             let roots =
@@ -103,20 +120,29 @@ impl WalletClient {
             HttpClient::plaintext()
         };
         let config = ClientConfig::new(uri).with_default_timeout(Duration::from_secs(60));
-        let id_tokens = if id_token_auth {
-            Some(IdTokens {
+        let credentials = match auth {
+            WalletAuth::None => Credentials::None,
+            WalletAuth::IdToken => Credentials::IdTokens(IdTokens {
                 audience: url.trim_end_matches('/').to_owned(),
                 http: reqwest::Client::builder()
                     .timeout(Duration::from_secs(5))
                     .build()?,
                 cached: Mutex::new(None),
-            })
-        } else {
-            None
+            }),
+            WalletAuth::Token(token) => {
+                anyhow::ensure!(
+                    !token.trim().is_empty(),
+                    "the wallet token must not be empty"
+                );
+                let mut value = http::HeaderValue::from_str(&format!("Bearer {token}"))
+                    .map_err(|_| anyhow::anyhow!("the wallet token isn't a valid header value"))?;
+                value.set_sensitive(true);
+                Credentials::Token(value)
+            }
         };
         Ok(Self {
             client: WalletServiceClient::new(transport, config),
-            id_tokens,
+            credentials,
             status: Mutex::new(None),
             address: Mutex::new(None),
         })
@@ -124,12 +150,15 @@ impl WalletClient {
 
     async fn options(&self) -> Result<CallOptions, ConnectError> {
         let options = CallOptions::default();
-        let Some(id_tokens) = &self.id_tokens else {
-            return Ok(options);
+        let value = match &self.credentials {
+            Credentials::None => return Ok(options),
+            Credentials::Token(value) => value.clone(),
+            Credentials::IdTokens(id_tokens) => {
+                let value = format!("Bearer {}", id_tokens.token().await?);
+                http::HeaderValue::from_str(&value)
+                    .map_err(|_| ConnectError::internal("invalid ID token"))?
+            }
         };
-        let value = format!("Bearer {}", id_tokens.token().await?);
-        let value = http::HeaderValue::from_str(&value)
-            .map_err(|_| ConnectError::internal("invalid ID token"))?;
         Ok(options.with_header(http::header::AUTHORIZATION, value))
     }
 

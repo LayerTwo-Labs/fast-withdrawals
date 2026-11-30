@@ -24,8 +24,9 @@ RUN cargo chef prepare --recipe-path recipe.json
 FROM chef AS builder
 # Optional platform support, eg. for Google Cloud (KMS keys and Cloud
 # Scheduler's ID tokens): --build-arg FEATURES="fastwithdraw-api/gcp-kms
-# fastwithdraw-api/gcp-auth fastwithdraw-wallet/gcp-kms". By default the images
-# have no cloud SDKs: PKCS#11 and local keys only.
+# fastwithdraw-api/gcp-auth fastwithdraw-wallet/gcp-kms"; for AWS (KMS keys, RDS IAM logins):
+# --build-arg FEATURES="fastwithdraw-api/aws-kms fastwithdraw-api/aws-rds fastwithdraw-wallet/aws-kms fastwithdraw-wallet/aws-rds".
+# By default the images have no cloud SDKs: PKCS#11 and local keys only.
 ARG FEATURES=""
 COPY --from=planner /workspace/recipe.json recipe.json
 RUN cargo chef cook --locked --release --recipe-path recipe.json \

@@ -330,3 +330,162 @@ pub async fn wallet_callers(context: TestContext, bins: BinPaths) -> anyhow::Res
     expect_code(register(forged).await, denied)?;
     services.check_running()
 }
+
+/// Behind an AWS ALB, the client's address is the last one in
+/// `X-Forwarded-For`, which the ALB appends to whatever the client sent.
+pub async fn rate_limit_forwarded_for(context: TestContext, bins: BinPaths) -> anyhow::Result<()> {
+    let dir = test_dir(context.name)?;
+    let mut options = ServiceOptions::detached(UNREACHABLE.to_owned(), UNREACHABLE.to_owned());
+    options.api_env.extend([
+        ("API_CLIENT_IP_HEADER", "X-Forwarded-For".to_owned()),
+        ("RATE_LIMIT", "0.001".to_owned()),
+        ("RATE_BURST", "2".to_owned()),
+    ]);
+    let services = Services::start(&context, &bins, &dir, options).await?;
+    let info = |options: CallOptions| {
+        services
+            .api
+            .get_service_info_with_options(GetServiceInfoRequest::default(), options)
+    };
+    let forwarded = |value: &str| {
+        CallOptions::default().with_header(
+            http::HeaderName::from_static("x-forwarded-for"),
+            http::HeaderValue::from_str(value).expect("valid header"),
+        )
+    };
+    info(forwarded("203.0.113.7")).await?;
+    info(forwarded("203.0.113.7")).await?;
+    // An address the client put in front doesn't make it someone else.
+    expect_code(
+        info(forwarded("198.51.100.1, 203.0.113.7")).await,
+        ErrorCode::Unavailable,
+    )?;
+    info(forwarded("203.0.113.7, 198.51.100.1")).await?;
+    // X-Client-IP isn't read any more: this is the TCP peer's first request.
+    info(from_ip("203.0.113.7")).await?;
+    services.check_running()
+}
+
+const API_TOKEN: &str = "wallet-api-token";
+const SCHEDULER_TOKEN: &str = "wallet-scheduler-token";
+
+/// With a wallet token configured, the api sends it on every wallet call.
+pub async fn wallet_token_auth(context: TestContext, bins: BinPaths) -> anyhow::Result<()> {
+    let dir = test_dir(context.name)?;
+    let wallet_proxy = Proxy::start(UNREACHABLE).await?;
+    let mut options = ServiceOptions::detached(UNREACHABLE.to_owned(), UNREACHABLE.to_owned());
+    options.wallet_url = Some(wallet_proxy.url());
+    options.api_env.push(("WALLET_TOKEN", API_TOKEN.to_owned()));
+    options.wallet_env.extend([
+        ("WALLET_API_TOKEN", API_TOKEN.to_owned()),
+        ("WALLET_SCHEDULER_TOKEN", SCHEDULER_TOKEN.to_owned()),
+    ]);
+    let services = Services::start(&context, &bins, &dir, options).await?;
+    wallet_proxy.set_upstream(format!("http://127.0.0.1:{}", services.wallet_port));
+
+    // Quoting asks the wallet for its balance. The wallet admits the api, then
+    // fails on the unreachable Esplora.
+    let quote = services
+        .api
+        .create_withdrawal(CreateWithdrawalRequest {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            sidechain: "thunder".to_owned(),
+            l1_address: services.wallet_address.to_string(),
+            l1_payout_sats: 100_000,
+        })
+        .await;
+    expect_code(quote, ErrorCode::Unavailable)?;
+    ensure!(
+        wallet_proxy.authorizations() == [format!("Bearer {API_TOKEN}")],
+        "authorization headers: {:?}",
+        wallet_proxy.authorizations()
+    );
+    services.check_running()
+}
+
+/// With caller tokens configured, only the api may use the wallet, and the
+/// scheduler only Tick. The tokens must be set together, differ, and not be
+/// mixed with the Cloud Run identities.
+pub async fn wallet_caller_tokens(context: TestContext, bins: BinPaths) -> anyhow::Result<()> {
+    let dir = test_dir(context.name)?;
+    let mut options = ServiceOptions::detached(UNREACHABLE.to_owned(), UNREACHABLE.to_owned());
+    options.wallet_env.extend([
+        ("WALLET_API_TOKEN", API_TOKEN.to_owned()),
+        ("WALLET_SCHEDULER_TOKEN", SCHEDULER_TOKEN.to_owned()),
+    ]);
+    let services = Services::start(&context, &bins, &dir, options).await?;
+    let register = |options: CallOptions| {
+        services.wallet.register_quote_with_options(
+            RegisterQuoteRequest {
+                withdrawal_id: uuid::Uuid::new_v4().to_string(),
+                l2_index: 1,
+                l1_address: services.wallet_address.to_string(),
+                l1_payout_sats: 100_000,
+                l2_payment_sats: 101_000,
+            },
+            options,
+        )
+    };
+    let tick = |options: CallOptions| {
+        services
+            .wallet
+            .tick_with_options(WalletTickRequest {}, options)
+    };
+    let denied = ErrorCode::PermissionDenied;
+    expect_code(register(CallOptions::default()).await, denied)?;
+    expect_code(register(bearer(SCHEDULER_TOKEN)).await, denied)?;
+    expect_code(register(bearer("wrong-token")).await, denied)?;
+    expect_code(tick(CallOptions::default()).await, denied)?;
+    expect_code(tick(bearer("wrong-token")).await, denied)?;
+    // The api gets as far as validation: the wallet refuses to pay itself.
+    expect_code(
+        register(bearer(API_TOKEN)).await,
+        ErrorCode::InvalidArgument,
+    )?;
+    for token in [API_TOKEN, SCHEDULER_TOKEN] {
+        let result = tick(bearer(token)).await;
+        ensure!(
+            !matches!(&result, Err(err) if err.code == denied),
+            "{token} may tick: {result:?}"
+        );
+    }
+    services.check_running()?;
+
+    for (suffix, env) in [
+        (
+            "same",
+            vec![
+                ("WALLET_API_TOKEN", API_TOKEN),
+                ("WALLET_SCHEDULER_TOKEN", API_TOKEN),
+            ],
+        ),
+        ("one", vec![("WALLET_API_TOKEN", API_TOKEN)]),
+        (
+            "mixed",
+            vec![
+                ("WALLET_API_TOKEN", API_TOKEN),
+                ("WALLET_SCHEDULER_TOKEN", SCHEDULER_TOKEN),
+                ("WALLET_API_EMAIL", "api@example.iam.gserviceaccount.com"),
+                (
+                    "WALLET_SCHEDULER_EMAIL",
+                    "scheduler@example.iam.gserviceaccount.com",
+                ),
+            ],
+        ),
+    ] {
+        let dir = test_dir(&format!("{}-{suffix}", context.name))?;
+        let mut options = ServiceOptions::detached(UNREACHABLE.to_owned(), UNREACHABLE.to_owned());
+        options
+            .wallet_env
+            .extend(env.into_iter().map(|(key, value)| (key, value.to_owned())));
+        // It refuses them and exits, rather than failing to come up.
+        match Services::start(&context, &bins, &dir, options).await {
+            Ok(_) => anyhow::bail!("the wallet started with {suffix} caller tokens"),
+            Err(err) => ensure!(
+                format!("{err:#}").contains("wallet exited"),
+                "{suffix} caller tokens: {err:#}"
+            ),
+        }
+    }
+    Ok(())
+}

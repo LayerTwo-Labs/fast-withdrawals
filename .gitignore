@@ -15,6 +15,9 @@ signed*.json
 *.tfstate
 *.tfstate.*
 .terraform/
+# Lambda packages Terraform builds (terraform/aws/ticks.tf).
+.build/
+__pycache__/
 
 # Kept locally, not published (yet).
 /DESIGN.md

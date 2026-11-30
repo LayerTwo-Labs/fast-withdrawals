@@ -51,6 +51,9 @@ pub fn all(
         test_edges::wallet_callers,
         test_edges::reflection,
         test_edges::wallet_id_token_auth,
+        test_edges::rate_limit_forwarded_for,
+        test_edges::wallet_token_auth,
+        test_edges::wallet_caller_tokens,
     ]
     .into_iter()
     .map(|(name, test)| {
