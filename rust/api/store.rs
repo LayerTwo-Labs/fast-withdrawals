@@ -1,6 +1,8 @@
 //! Postgres state for withdrawals.
 
-use sqlx::{PgConnection, PgPool, Row as _, postgres::PgRow};
+// AssertSqlSafe: the format!-built queries below only interpolate the
+// COLUMNS and WATCHED constants; values always go through bind parameters.
+use sqlx::{AssertSqlSafe, PgConnection, PgPool, Row as _, postgres::PgRow};
 
 use crate::service::Error;
 
@@ -139,10 +141,12 @@ pub async fn migrate(db: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
 }
 
 pub async fn get(db: &PgPool, id: &str) -> Result<Option<Withdrawal>, Error> {
-    let row = sqlx::query(&format!("SELECT {COLUMNS} FROM withdrawals WHERE id = $1"))
-        .bind(id)
-        .fetch_optional(db)
-        .await?;
+    let row = sqlx::query(AssertSqlSafe(format!(
+        "SELECT {COLUMNS} FROM withdrawals WHERE id = $1"
+    )))
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
     Ok(row.as_ref().map(Withdrawal::from_row))
 }
 
@@ -155,9 +159,9 @@ async fn get_by_request_on(
     conn: &mut PgConnection,
     request_id: &str,
 ) -> Result<Option<Withdrawal>, Error> {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM withdrawals WHERE request_id = $1"
-    ))
+    )))
     .bind(request_id)
     .fetch_optional(conn)
     .await?;
@@ -166,9 +170,9 @@ async fn get_by_request_on(
 
 pub async fn by_status(db: &PgPool, statuses: &[Status]) -> Result<Vec<Withdrawal>, Error> {
     let statuses: Vec<i32> = statuses.iter().map(|status| *status as i32).collect();
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM withdrawals WHERE status = ANY($1) ORDER BY created_at"
-    ))
+    )))
     .bind(statuses)
     .fetch_all(db)
     .await?;
@@ -186,19 +190,20 @@ const WATCHED: &str = "status = 1
     OR (status = 7 AND refund_address IS NULL AND created_at > now() - interval '7 days')";
 
 pub async fn watched(db: &PgPool) -> Result<Vec<Withdrawal>, Error> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM withdrawals WHERE {WATCHED}"
-    ))
+    )))
     .fetch_all(db)
     .await?;
     Ok(rows.iter().map(Withdrawal::from_row).collect())
 }
 
 pub async fn watched_count(db: &PgPool) -> Result<u64, Error> {
-    let count: i64 =
-        sqlx::query_scalar(&format!("SELECT count(*) FROM withdrawals WHERE {WATCHED}"))
-            .fetch_one(db)
-            .await?;
+    let count: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT count(*) FROM withdrawals WHERE {WATCHED}"
+    )))
+    .fetch_one(db)
+    .await?;
     Ok(to_u64(count))
 }
 
@@ -313,10 +318,10 @@ pub async fn insert_quote(db: &PgPool, quote: NewQuote<'_>) -> Result<Created, E
 /// Paid withdrawals whose payout the wallet hasn't settled yet; it may still
 /// be fee-bumped to a new txid.
 pub async fn unsettled_payouts(db: &PgPool) -> Result<Vec<Withdrawal>, Error> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM withdrawals
          WHERE status = $1 AND NOT payout_settled AND updated_at > now() - interval '7 days'"
-    ))
+    )))
     .bind(Status::Paid as i32)
     .fetch_all(db)
     .await?;

@@ -10,7 +10,7 @@ use std::{fmt, str::FromStr};
 use curve25519_dalek::{
     RistrettoPoint, Scalar, ristretto::CompressedRistretto, traits::Identity as _,
 };
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit as _, Mac};
 use sha2::{Digest as _, Sha256, Sha512};
 use thiserror::Error;
 use zeroize::{Zeroize as _, Zeroizing};

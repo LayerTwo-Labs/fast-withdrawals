@@ -20,7 +20,7 @@ aws-sdk-kms = { version = "1", default-features = false, features = ["behavior-v
 aws-sigv4 = { version = "1", default-features = false, features = ["http1", "sign-http"] }
 aws-smithy-http-client = { version = "1", default-features = false, features = ["rustls-ring"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio", "tracing"] }
-bdk_esplora = { version = "0.22.2", default-features = false, features = ["async-https-rustls", "tokio"] }
+bdk_esplora = { version = "0.22.3", default-features = false, features = ["async-https-rustls", "tokio"] }
 bdk_wallet = { version = "3.2.0", features = ["std"] }
 bip39 = { version = "2.2.0", features = ["zeroize"] }
 base64 = "0.22"
@@ -36,19 +36,20 @@ cryptoki = "0.12.1"
 clap = { version = "4.5", features = ["derive", "env"] }
 connectrpc = "0.9"
 connectrpc-reflection = "0.9"
-curve25519-dalek = { version = "4.1.3", features = ["rand_core"] }
+curve25519-dalek = { version = "5.1.0", features = ["rand_core"] }
 dotenvy = "0.15.7"
-ed25519-dalek = { version = "2.2.0", features = ["rand_core"] }
+ed25519-dalek = { version = "3.0.0", features = ["rand_core"] }
 futures = "0.3"
 google-cloud-auth = "1"
 google-cloud-gax = "1"
 google-cloud-kms-v1 = "1"
 hex = "0.4.3"
-hmac = "0.12.1"
+hmac = "0.13.0"
 http = "1"
-jsonwebtoken = "9.3"
+# 10+ panics at runtime without a crypto backend; aws-lc-rs is already in the tree.
+jsonwebtoken = { version = "11.1", features = ["aws_lc_rs"] }
 libtest-mimic = "0.8.1"
-parking_lot = "0.12"
+parking_lot = "0.13"
 # The version thunder_types' signing takes.
 rand = { version = "0.10", default-features = false, features = ["std", "thread_rng"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
@@ -56,10 +57,10 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 reserve-port = "2.3.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10.9"
-sqlx = { version = "0.8", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio", "tls-rustls"] }
+sha2 = "0.11.0"
+sqlx = { version = "0.9", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio", "tls-rustls"] }
 toml = "1"
-temp-dir = "0.1.16"
+temp-dir = "0.2.0"
 thiserror = "2"
 # Thunder's types, for the sweep tool. The tag is also the Thunder release the
 # integration tests run (scripts/setup_integration_tests.sh reads it from here).
