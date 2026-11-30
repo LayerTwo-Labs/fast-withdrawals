@@ -8,6 +8,12 @@ all-features = true
 # Vulnerabilities fail the check. Unmaintained crates fail only when a
 # workspace crate depends on them directly; deeper ones are upstream's call.
 unmaintained = "workspace"
+ignore = [
+    # curve25519-dalek's AVX-512 backend. 4.x has no fixed release, and only
+    # selects that backend when built with nightly Rust; we build with stable
+    # (rust-toolchain.toml). 5.x is updated past the affected versions.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend needs nightly in 4.x; we build with stable" },
+]
 
 [bans]
 multiple-versions = "allow"
