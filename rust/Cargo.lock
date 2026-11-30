@@ -1561,8 +1561,10 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 name = "fastwithdraw-alerts"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "sqlx",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1597,7 +1599,6 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
- "tracing-subscriber",
  "uuid",
  "webpki-roots 1.0.11",
 ]
@@ -1764,7 +1765,6 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
