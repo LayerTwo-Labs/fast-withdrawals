@@ -71,9 +71,11 @@ flowchart LR
   L2 payment address for each from an xpub, watches the sidechain for
   payments, and asks the wallet to pay out.
 - **wallet** holds the L1 hot wallet. It doesn't verify callers itself:
-  keep it on a private network that only the api and the scheduler reach (on
-  Google Cloud, Cloud Run IAM does this, and the wallet then admits the api
-  to everything and the scheduler only to `Tick`). It pays only what was registered
+  keep it on a private network that only the api and the scheduler reach.
+  It then admits the api to everything and the scheduler only to `Tick`, by
+  the identity Cloud Run IAM verified on Google Cloud, or elsewhere by a
+  bearer token per caller (`WALLET_API_TOKEN` and `WALLET_SCHEDULER_TOKEN`;
+  the api sends its own as `WALLET_TOKEN`). It pays only what was registered
   when the quote was made, and checks the L2 payment against Thunder itself,
   so a compromised api can't redirect or invent payouts. Daily caps limit
   what it can lose.
@@ -93,7 +95,12 @@ do. They need Postgres, a Thunder node, an Esplora server for eCash, and a
 KMS or HSM for the signing keys. The plain image tags support any
 [PKCS#11 HSM](rust/docs/pkcs11.md) for the payout key; the `-gcp` tags
 also support Google Cloud KMS for both keys and Cloud Scheduler's ID tokens
-(the `gcp-kms` and `gcp-auth` build features).
+(the `gcp-kms` and `gcp-auth` build features), and the `-aws` tags AWS KMS
+for both keys and database logins with RDS IAM auth tokens (`aws-kms` and
+`aws-rds`). Behind a load balancer, set
+`API_CLIENT_IP_HEADER` to the header it puts the client's address in, for
+rate limiting: `X-Client-IP` (the default) as the Google Cloud reference
+deployment sets it, `X-Forwarded-For` behind an AWS ALB.
 For development, keys can be given as environment variables. Create the cold
 L2 key on an offline machine with
 `cargo run -p fastwithdraw-thunder-keys --bin thunder-xpub -- new`, which

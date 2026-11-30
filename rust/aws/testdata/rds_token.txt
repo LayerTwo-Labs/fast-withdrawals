@@ -1,0 +1,1 @@
+prod-instance.us-east-1.rds.amazonaws.com:5432/?Action=connect&DBUser=fastwithdraw-api&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIDEXAMPLE%2F20260101%2Fus-east-1%2Frds-db%2Faws4_request&X-Amz-Date=20260101T000000Z&X-Amz-Expires=900&X-Amz-SignedHeaders=host&X-Amz-Signature=fe11a6f94c33b019e681d5b923ce5a0cceefc17d003908dc870ec4b582a1a893

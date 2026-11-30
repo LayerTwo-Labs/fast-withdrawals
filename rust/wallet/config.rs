@@ -11,6 +11,10 @@ pub struct KeyConfig {
     #[cfg(feature = "gcp-kms")]
     #[arg(long, env = "WALLET_KMS_KEY_VERSION")]
     pub kms_key_version: Option<String>,
+    /// AWS KMS key ID or ARN (not an alias) of an `ECC_SECG_P256K1` key.
+    #[cfg(feature = "aws-kms")]
+    #[arg(long, env = "WALLET_AWS_KMS_KEY_ID")]
+    pub aws_kms_key_id: Option<String>,
     /// PKCS#11 signer config written by `fastwithdraw-pkcs11 init`. The token
     /// PIN is read from `PKCS11_PIN`.
     #[arg(long, env = "WALLET_PKCS11_CONFIG")]
@@ -26,9 +30,19 @@ pub struct Config {
     #[arg(long, env = "LISTEN", default_value = "127.0.0.1:8081")]
     pub listen: SocketAddr,
     /// Postgres URL. On Cloud Run, the Cloud SQL Auth Proxy sidecar with
-    /// automatic IAM login, so no password.
+    /// automatic IAM login; on AWS, the RDS endpoint with the IAM database
+    /// user (`DATABASE_RDS_IAM_AUTH`). Either way, no password.
     #[arg(long, env = "DATABASE_URL")]
     pub database_url: String,
+    /// Log in with RDS IAM auth tokens as `DATABASE_URL`'s user, which then
+    /// has no password (AWS). Needs the `aws-rds` feature, and TLS.
+    #[arg(long, env = "DATABASE_RDS_IAM_AUTH", default_value_t = false)]
+    pub database_rds_iam_auth: bool,
+    /// PEM CA certificates the database's TLS certificate must chain to, eg.
+    /// the RDS region's bundle. With it, TLS is required and the server's
+    /// name verified (`sslmode=verify-full`).
+    #[arg(long, env = "DATABASE_CA_PEM")]
+    pub database_ca_pem: Option<String>,
     /// L1 network; ECX mainnet uses `bitcoin`.
     #[arg(long, env = "WALLET_NETWORK", default_value = "bitcoin")]
     pub network: Network,
@@ -88,4 +102,25 @@ pub struct Config {
     /// The scheduler's service account. See `WALLET_API_EMAIL`.
     #[arg(long, env = "WALLET_SCHEDULER_EMAIL", requires = "api_email")]
     pub scheduler_email: Option<String>,
+    /// The token the api presents, as `Authorization: Bearer`. With
+    /// `WALLET_SCHEDULER_TOKEN`, only the api may call the wallet, and the
+    /// scheduler only `Tick`; requests from anyone else are refused. For
+    /// platforms without Cloud Run IAM, eg. AWS; instead of the `_EMAIL`
+    /// settings. Keep the wallet on a private network anyway.
+    #[arg(
+        long,
+        env = "WALLET_API_TOKEN",
+        hide_env_values = true,
+        requires = "scheduler_token",
+        conflicts_with_all = ["api_email", "scheduler_email"]
+    )]
+    pub api_token: Option<String>,
+    /// The token the scheduler presents. See `WALLET_API_TOKEN`.
+    #[arg(
+        long,
+        env = "WALLET_SCHEDULER_TOKEN",
+        hide_env_values = true,
+        requires = "api_token"
+    )]
+    pub scheduler_token: Option<String>,
 }

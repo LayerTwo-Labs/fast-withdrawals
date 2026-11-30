@@ -20,6 +20,12 @@ pub struct SchedulerIdentity {
 
 pub struct InternalAuth {
     token: Option<String>,
+    /// Marks requests that came through the load balancer.
+    #[cfg_attr(
+        not(feature = "gcp-auth"),
+        expect(dead_code, reason = "only ID-token checks look at it")
+    )]
+    client_ip_header: http::HeaderName,
     #[cfg(feature = "gcp-auth")]
     scheduler: Option<google_cloud_auth::credentials::idtoken::verifier::Verifier>,
     #[cfg(feature = "gcp-auth")]
@@ -30,6 +36,7 @@ impl InternalAuth {
     pub fn new(
         token: Option<String>,
         scheduler: Option<SchedulerIdentity>,
+        client_ip_header: http::HeaderName,
     ) -> anyhow::Result<Self> {
         if token
             .as_deref()
@@ -43,6 +50,7 @@ impl InternalAuth {
         }
         Ok(Self {
             token,
+            client_ip_header,
             #[cfg(feature = "gcp-auth")]
             scheduler: scheduler.map(|identity| {
                 let builder = google_cloud_auth::credentials::idtoken::verifier::Builder::new([
@@ -83,7 +91,7 @@ impl InternalAuth {
         // which anyone on the internet could otherwise keep busy.
         #[cfg(feature = "gcp-auth")]
         if let Some(verifier) = &self.scheduler
-            && !ctx.headers().contains_key(crate::server::CLIENT_IP_HEADER)
+            && !ctx.headers().contains_key(&self.client_ip_header)
             && is_rs256(presented)
         {
             // One at a time: the verifier's key cache refuses concurrent use.

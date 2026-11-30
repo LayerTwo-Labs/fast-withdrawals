@@ -2,10 +2,10 @@
 //! quote key `EC_SIGN_ED25519`.
 
 use async_trait::async_trait;
-use bitcoin::secp256k1::{self, ecdsa};
+use bitcoin::secp256k1::ecdsa;
 use google_cloud_kms_v1::{client::KeyManagementService, model::Digest};
 
-use crate::{Error, QuoteSigner, TxSigner, checked_ecdsa, checked_ed25519};
+use crate::{Error, QuoteSigner, TxSigner, checked_ecdsa, checked_ed25519, spki};
 
 fn kms_error(err: impl std::fmt::Display) -> Error {
     Error::Kms(err.to_string())
@@ -13,32 +13,6 @@ fn kms_error(err: impl std::fmt::Display) -> Error {
 
 fn crc32c(data: &[u8]) -> i64 {
     i64::from(crc32c::crc32c(data))
-}
-
-/// DER SubjectPublicKeyInfo headers: id-ecPublicKey with secp256k1, and
-/// id-Ed25519. The key follows as the rest of the BIT STRING.
-const SECP256K1_SPKI_PREFIX: &[u8] = &[
-    0x30, 0x56, 0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x05, 0x2b,
-    0x81, 0x04, 0x00, 0x0a, 0x03, 0x42, 0x00,
-];
-const ED25519_SPKI_PREFIX: &[u8] = &[
-    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
-];
-
-/// Raw key bytes from a PEM SubjectPublicKeyInfo of the expected algorithm.
-/// A key of another type or curve is rejected.
-fn spki_key(pem: &str, prefix: &[u8]) -> Result<Vec<u8>, Error> {
-    use bitcoin::base64::{Engine as _, engine::general_purpose::STANDARD};
-    let body: String = pem
-        .lines()
-        .filter(|line| !line.starts_with("-----"))
-        .collect();
-    let der = STANDARD
-        .decode(body)
-        .map_err(|err| Error::PublicKey(err.to_string()))?;
-    der.strip_prefix(prefix)
-        .map(<[u8]>::to_vec)
-        .ok_or_else(|| Error::PublicKey("KMS key has the wrong algorithm".to_owned()))
 }
 
 async fn public_key_pem(client: &KeyManagementService, name: &str) -> Result<String, Error> {
@@ -79,9 +53,7 @@ impl KmsTxSigner {
     /// `key_version` is a full `projects/.../cryptoKeyVersions/N` name.
     pub async fn new(client: KeyManagementService, key_version: String) -> Result<Self, Error> {
         let pem = public_key_pem(&client, &key_version).await?;
-        let point = spki_key(&pem, SECP256K1_SPKI_PREFIX)?;
-        let public = secp256k1::PublicKey::from_slice(&point)
-            .map_err(|err| Error::PublicKey(err.to_string()))?;
+        let public = spki::secp256k1(&spki::from_pem(&pem)?)?;
         Ok(Self {
             client,
             key_version,
@@ -118,11 +90,7 @@ pub struct KmsQuoteSigner {
 impl KmsQuoteSigner {
     pub async fn new(client: KeyManagementService, key_version: String) -> Result<Self, Error> {
         let pem = public_key_pem(&client, &key_version).await?;
-        let key: [u8; 32] = spki_key(&pem, ED25519_SPKI_PREFIX)?
-            .try_into()
-            .map_err(|_| Error::PublicKey("bad Ed25519 key length".to_owned()))?;
-        let public = ed25519_dalek::VerifyingKey::from_bytes(&key)
-            .map_err(|err| Error::PublicKey(err.to_string()))?;
+        let public = spki::ed25519(&spki::from_pem(&pem)?)?;
         Ok(Self {
             client,
             key_version,

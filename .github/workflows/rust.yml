@@ -106,6 +106,8 @@ jobs:
             flags: ""
           - name: -gcp image
             flags: --features "fastwithdraw-api/gcp-kms fastwithdraw-api/gcp-auth fastwithdraw-wallet/gcp-kms"
+          - name: -aws image
+            flags: --features "fastwithdraw-api/aws-kms fastwithdraw-api/aws-rds fastwithdraw-wallet/aws-kms fastwithdraw-wallet/aws-rds"
           - name: all features
             flags: --all-features
     steps:
@@ -204,3 +206,37 @@ jobs:
           FASTWITHDRAW_KMS_TX_KEY: ${{ vars.FASTWITHDRAW_KMS_TX_KEY }}
           FASTWITHDRAW_KMS_QUOTE_KEY: ${{ vars.FASTWITHDRAW_KMS_QUOTE_KEY }}
         run: cargo test -p fastwithdraw-signer --features gcp-kms --locked -- --ignored real_kms
+
+  # Against real AWS KMS keys, under the same rules as real-kms: only when the
+  # repository is configured with a role and the two key ARNs, and only on
+  # master or by hand. The role's trust policy must restrict GitHub's OIDC
+  # tokens to this repository (and ideally refs/heads/master), and the role
+  # may only sign with test-only keys.
+  real-aws-kms:
+    name: Signers against AWS KMS
+    if: >-
+      vars.AWS_KMS_TEST_ROLE_ARN != '' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/master') ||
+       github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_KMS_TEST_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_KMS_TEST_REGION }}
+      - name: Install toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+      - name: Run the ignored real-AWS-KMS test
+        env:
+          FASTWITHDRAW_AWS_KMS_TX_KEY: ${{ vars.FASTWITHDRAW_AWS_KMS_TX_KEY }}
+          FASTWITHDRAW_AWS_KMS_QUOTE_KEY: ${{ vars.FASTWITHDRAW_AWS_KMS_QUOTE_KEY }}
+        run: cargo test -p fastwithdraw-signer --features aws-kms --locked -- --ignored real_aws_kms

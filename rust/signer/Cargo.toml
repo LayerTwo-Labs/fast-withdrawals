@@ -8,15 +8,19 @@ version.workspace = true
 [features]
 # Google Cloud KMS signers.
 gcp-kms = ["dep:bytes", "dep:crc32c", "dep:google-cloud-kms-v1"]
+# AWS KMS signers.
+aws-kms = ["dep:aws-sdk-kms", "dep:fastwithdraw-aws"]
 
 [dependencies]
 anyhow = { workspace = true }
 async-trait = { workspace = true }
+aws-sdk-kms = { workspace = true, optional = true }
 bitcoin = { workspace = true }
 bytes = { workspace = true, optional = true }
 crc32c = { workspace = true, optional = true }
 cryptoki = { workspace = true }
 ed25519-dalek = { workspace = true }
+fastwithdraw-aws = { workspace = true, optional = true }
 google-cloud-kms-v1 = { workspace = true, optional = true }
 hex = { workspace = true }
 parking_lot = { workspace = true }

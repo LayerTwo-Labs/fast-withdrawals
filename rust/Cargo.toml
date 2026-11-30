@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["alerts", "api", "integration_tests", "proto", "signer", "sweep", "thunder", "thunder_keys", "wallet"]
+members = ["alerts", "api", "aws", "integration_tests", "proto", "signer", "sweep", "thunder", "thunder_keys", "wallet"]
 
 [workspace.package]
 edition = "2024"
@@ -11,6 +11,14 @@ version = "0.1.0"
 [workspace.dependencies]
 anyhow = "1.0.100"
 async-trait = "0.1"
+# Without the SDKs' default HTTPS client (rustls on aws-lc):
+# aws-smithy-http-client with ring instead, the provider the workspace's own
+# TLS uses. (aws-lc is linked anyway, through connectrpc's rustls defaults.)
+aws-config = { version = "1", default-features = false, features = ["behavior-version-latest", "rt-tokio"] }
+aws-credential-types = "1"
+aws-sdk-kms = { version = "1", default-features = false, features = ["behavior-version-latest", "rt-tokio"] }
+aws-sigv4 = { version = "1", default-features = false, features = ["http1", "sign-http"] }
+aws-smithy-http-client = { version = "1", default-features = false, features = ["rustls-ring"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio", "tracing"] }
 bdk_esplora = { version = "0.22.2", default-features = false, features = ["async-https-rustls", "tokio"] }
 bdk_wallet = { version = "3.2.0", features = ["std"] }
@@ -65,6 +73,7 @@ uuid = { version = "1", features = ["v4"] }
 zeroize = "1"
 
 fastwithdraw-alerts = { path = "alerts" }
+fastwithdraw-aws = { path = "aws" }
 fastwithdraw-proto = { path = "proto" }
 fastwithdraw-signer = { path = "signer" }
 fastwithdraw-thunder = { path = "thunder" }

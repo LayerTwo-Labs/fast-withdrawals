@@ -17,6 +17,7 @@ use fastwithdraw_proto::{
 use fastwithdraw_signer::KmsTxSigner;
 use fastwithdraw_signer::{LocalTxSigner, Pkcs11TxSigner, TxSigner, pkcs11};
 use fastwithdraw_thunder as thunder;
+use sha2::{Digest as _, Sha256};
 
 use crate::{
     Config,
@@ -50,11 +51,77 @@ struct Handler {
     callers: Option<Callers>,
 }
 
-/// Who may call what, by the service account in the caller's ID token. See
-/// [`Config::api_email`].
-struct Callers {
-    api: String,
-    scheduler: String,
+/// Who may call what. See [`Config::api_email`] and [`Config::api_token`].
+enum Callers {
+    /// By the service account in the ID token Cloud Run IAM verified.
+    Emails { api: String, scheduler: String },
+    /// By bearer token, as digests: comparing those keeps the comparison's
+    /// timing from leaking the tokens.
+    Tokens { api: [u8; 32], scheduler: [u8; 32] },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Caller {
+    Api,
+    Scheduler,
+}
+
+impl Callers {
+    fn from_config(config: &Config) -> anyhow::Result<Option<Self>> {
+        match (
+            &config.api_email,
+            &config.scheduler_email,
+            &config.api_token,
+            &config.scheduler_token,
+        ) {
+            (None, None, None, None) => Ok(None),
+            (Some(api), Some(scheduler), None, None) => Ok(Some(Self::Emails {
+                api: api.clone(),
+                scheduler: scheduler.clone(),
+            })),
+            (None, None, Some(api), Some(scheduler)) => {
+                anyhow::ensure!(
+                    !api.trim().is_empty() && !scheduler.trim().is_empty(),
+                    "the caller tokens must not be empty"
+                );
+                // Else the scheduler's token would also be the api's.
+                anyhow::ensure!(api != scheduler, "the caller tokens must differ");
+                Ok(Some(Self::Tokens {
+                    api: Sha256::digest(api).into(),
+                    scheduler: Sha256::digest(scheduler).into(),
+                }))
+            }
+            _ => anyhow::bail!(
+                "set both WALLET_API_EMAIL and WALLET_SCHEDULER_EMAIL, or both \
+                 WALLET_API_TOKEN and WALLET_SCHEDULER_TOKEN, or none"
+            ),
+        }
+    }
+
+    fn caller(&self, ctx: &RequestContext) -> Option<Caller> {
+        match self {
+            Self::Emails { api, scheduler } => {
+                let email = caller_email(ctx)?;
+                if &email == api {
+                    Some(Caller::Api)
+                } else if &email == scheduler {
+                    Some(Caller::Scheduler)
+                } else {
+                    None
+                }
+            }
+            Self::Tokens { api, scheduler } => {
+                let presented: [u8; 32] = Sha256::digest(bearer(ctx)?).into();
+                if &presented == api {
+                    Some(Caller::Api)
+                } else if &presented == scheduler {
+                    Some(Caller::Scheduler)
+                } else {
+                    None
+                }
+            }
+        }
+    }
 }
 
 impl Handler {
@@ -64,12 +131,22 @@ impl Handler {
         let Some(callers) = &self.callers else {
             return Ok(());
         };
-        match caller_email(ctx) {
-            Some(email) if email == callers.api => Ok(()),
-            Some(email) if tick && email == callers.scheduler => Ok(()),
+        match callers.caller(ctx) {
+            Some(Caller::Api) => Ok(()),
+            Some(Caller::Scheduler) if tick => Ok(()),
             _ => Err(ConnectError::permission_denied("caller not allowed")),
         }
     }
+}
+
+/// The `Authorization: Bearer` token, if any.
+fn bearer(ctx: &RequestContext) -> Option<&str> {
+    ctx.headers()
+        .get(http::header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+        .filter(|token| !token.is_empty())
 }
 
 /// The `email` claim of the ID token Cloud Run IAM verified, without
@@ -211,6 +288,13 @@ async fn signer(config: &Config) -> anyhow::Result<Arc<dyn TxSigner>> {
             KmsTxSigner::new(client, key_version.clone()).await?,
         ));
     }
+    #[cfg(feature = "aws-kms")]
+    if let Some(key_id) = &config.key.aws_kms_key_id {
+        let client = fastwithdraw_signer::aws_kms_client().await;
+        return Ok(Arc::new(
+            fastwithdraw_signer::AwsKmsTxSigner::new(client, key_id.clone()).await?,
+        ));
+    }
     if let Some(path) = &config.key.pkcs11_config {
         let pin =
             std::env::var("PKCS11_PIN").context("PKCS11_PIN is required with a PKCS#11 signer")?;
@@ -233,11 +317,7 @@ pub async fn service(config: &Config) -> anyhow::Result<Service> {
         config.thunder_confirmations <= config.thunder_scan_depth,
         "THUNDER_CONFIRMATIONS must not exceed THUNDER_SCAN_DEPTH"
     );
-    let db = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(4)
-        .connect(&config.database_url)
-        .await
-        .context("connect to Postgres")?;
+    let db = connect_db(config, 4).await.context("connect to Postgres")?;
     store::migrate(&db).await.context("migrate")?;
     let esplora = esplora_client::Builder::new(&config.esplora_url)
         .timeout(30)
@@ -266,18 +346,33 @@ pub async fn service(config: &Config) -> anyhow::Result<Service> {
     }))
 }
 
+/// The database pool: `DATABASE_URL` as given, or logging in with RDS IAM
+/// auth tokens (`DATABASE_RDS_IAM_AUTH`).
+async fn connect_db(config: &Config, max_connections: u32) -> anyhow::Result<sqlx::PgPool> {
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
+    let mut options: PgConnectOptions = config.database_url.parse().context("DATABASE_URL")?;
+    if let Some(pem) = &config.database_ca_pem {
+        options = options
+            .ssl_mode(PgSslMode::VerifyFull)
+            .ssl_root_cert_from_pem(pem.clone().into_bytes());
+    }
+    let pool = PgPoolOptions::new().max_connections(max_connections);
+    if config.database_rds_iam_auth {
+        #[cfg(feature = "aws-rds")]
+        return fastwithdraw_aws::rds::connect(pool, options).await;
+        #[cfg(not(feature = "aws-rds"))]
+        anyhow::bail!("DATABASE_RDS_IAM_AUTH needs the aws-rds feature");
+    }
+    Ok(pool.connect_with(options).await?)
+}
+
 /// Serves the wallet API until the process receives SIGINT or SIGTERM.
 pub async fn run(config: Config) -> anyhow::Result<()> {
+    // Before connecting to anything, so a bad setting fails fast.
+    let callers = Callers::from_config(&config)?;
     let service = Arc::new(service(&config).await?);
     tracing::info!(address = %service.address()?, "wallet ready");
-    let handler = Handler {
-        service,
-        callers: config
-            .api_email
-            .clone()
-            .zip(config.scheduler_email.clone())
-            .map(|(api, scheduler)| Callers { api, scheduler }),
-    };
+    let handler = Handler { service, callers };
     let router = Arc::new(handler).register(connectrpc::Router::new());
     let app = axum::Router::new()
         .route("/healthz", axum::routing::get(|| async { "ok" }))

@@ -8,11 +8,16 @@ version.workspace = true
 [features]
 # Keys in Google Cloud KMS.
 gcp-kms = ["fastwithdraw-signer/gcp-kms", "dep:google-cloud-kms-v1"]
+# Keys in AWS KMS.
+aws-kms = ["fastwithdraw-signer/aws-kms"]
+# Database logins with RDS IAM auth tokens.
+aws-rds = ["dep:fastwithdraw-aws"]
 # The scheduler authenticates with Google ID tokens (Cloud Scheduler).
 gcp-auth = ["dep:base64", "dep:google-cloud-auth", "dep:serde_json"]
 
 [dependencies]
 fastwithdraw-alerts = { workspace = true }
+fastwithdraw-aws = { workspace = true, optional = true }
 anyhow = { workspace = true }
 base64 = { workspace = true, optional = true }
 axum = { workspace = true }

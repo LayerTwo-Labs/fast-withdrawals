@@ -8,9 +8,14 @@ version.workspace = true
 [features]
 # Keys in Google Cloud KMS.
 gcp-kms = ["fastwithdraw-signer/gcp-kms", "dep:google-cloud-kms-v1"]
+# Keys in AWS KMS.
+aws-kms = ["fastwithdraw-signer/aws-kms"]
+# Database logins with RDS IAM auth tokens.
+aws-rds = ["dep:fastwithdraw-aws"]
 
 [dependencies]
 fastwithdraw-alerts = { workspace = true }
+fastwithdraw-aws = { workspace = true, optional = true }
 anyhow = { workspace = true }
 axum = { workspace = true }
 bdk_esplora = { workspace = true }
@@ -26,6 +31,7 @@ google-cloud-kms-v1 = { workspace = true, optional = true }
 hex = { workspace = true }
 http = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }

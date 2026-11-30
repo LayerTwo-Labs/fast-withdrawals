@@ -643,15 +643,25 @@ fn connect_config(port: u16) -> anyhow::Result<ClientConfig> {
     ))
 }
 
+/// Fails as soon as the process exits, eg. refusing its settings, rather
+/// than when the wait times out.
 async fn wait_healthy(process: &Process, port: u16) -> anyhow::Result<()> {
-    wait_for("service health", Duration::from_secs(60), || async {
-        process.check_running()?;
+    let healthy = wait_for("service health", Duration::from_secs(60), || async {
         reqwest::get(format!("http://127.0.0.1:{port}/healthz"))
             .await?
             .error_for_status()?;
         Ok(())
-    })
-    .await
+    });
+    let exited = async {
+        loop {
+            process.check_running()?;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::select! {
+        result = healthy => result,
+        result = exited => result,
+    }
 }
 
 pub fn api_client(port: u16) -> anyhow::Result<ApiClient> {

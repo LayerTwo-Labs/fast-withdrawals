@@ -9,6 +9,7 @@ proto:
 test:
     cd rust && cargo clippy --quiet --workspace --all-targets
     cd rust && cargo clippy --quiet --workspace --all-targets --features "fastwithdraw-api/gcp-kms fastwithdraw-api/gcp-auth fastwithdraw-wallet/gcp-kms"
+    cd rust && cargo clippy --quiet --workspace --all-targets --features "fastwithdraw-api/aws-kms fastwithdraw-api/aws-rds fastwithdraw-wallet/aws-kms fastwithdraw-wallet/aws-rds"
     cd rust && cargo clippy --quiet --workspace --all-targets --all-features
     cd rust && cargo test --quiet --workspace --all-features
 

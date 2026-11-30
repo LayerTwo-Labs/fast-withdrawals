@@ -1,7 +1,7 @@
 # cargo-deny, run in CI: `cargo deny check`.
 
 [graph]
-# The gcp-kms variants ship too.
+# The -gcp and -aws variants ship too.
 all-features = true
 
 [advisories]
