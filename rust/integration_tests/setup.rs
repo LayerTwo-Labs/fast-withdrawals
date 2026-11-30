@@ -550,32 +550,75 @@ impl Thunder {
     }
 }
 
-/// Embedded Postgres with the `api` and `wallet` databases.
+/// The Postgres server the tests run against: the dev compose file's, or
+/// CI's service container.
+const DEFAULT_DATABASE_URL: &str = "postgres://postgres:postgres@127.0.0.1:5432/postgres";
+
+/// A fresh `api` and `wallet` database for one test, on the server at
+/// `FASTWITHDRAW_IT_DATABASE_URL`. Dropped with the test.
 pub struct Postgres {
     pub api_url: String,
     pub wallet_url: String,
-    _server: postgresql_embedded::PostgreSQL,
+    admin_url: String,
+    databases: [String; 2],
 }
 
 impl Postgres {
-    pub async fn start(dir: &std::path::Path) -> anyhow::Result<Self> {
-        let settings = postgresql_embedded::Settings {
-            port: reserve_port()?,
-            data_dir: dir.join("postgres"),
-            password_file: dir.join("postgres.pw"),
-            temporary: true,
-            ..Default::default()
+    pub async fn start() -> anyhow::Result<Self> {
+        let admin_url = std::env::var("FASTWITHDRAW_IT_DATABASE_URL")
+            .unwrap_or_else(|_| DEFAULT_DATABASE_URL.to_owned());
+        let admin = sqlx::PgPool::connect(&admin_url).await.with_context(|| {
+            format!("connect to Postgres at {admin_url}; is it running? (`docker compose up -d`)")
+        })?;
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let databases = [format!("it_{id}_api"), format!("it_{id}_wallet")];
+        for name in &databases {
+            sqlx::query(&format!("CREATE DATABASE {name}"))
+                .execute(&admin)
+                .await
+                .with_context(|| format!("create database {name}"))?;
+        }
+        admin.close().await;
+        let url = |name: &str| -> anyhow::Result<String> {
+            let mut url =
+                reqwest::Url::parse(&admin_url).context("FASTWITHDRAW_IT_DATABASE_URL")?;
+            url.set_path(name);
+            Ok(url.into())
         };
-        let mut server = postgresql_embedded::PostgreSQL::new(settings);
-        server.setup().await.context("postgres setup")?;
-        server.start().await.context("postgres start")?;
-        server.create_database("api").await?;
-        server.create_database("wallet").await?;
         Ok(Self {
-            api_url: server.settings().url("api"),
-            wallet_url: server.settings().url("wallet"),
-            _server: server,
+            api_url: url(&databases[0])?,
+            wallet_url: url(&databases[1])?,
+            admin_url,
+            databases,
         })
+    }
+}
+
+impl Drop for Postgres {
+    fn drop(&mut self) {
+        // Drop runs inside the tests' runtime, so the cleanup gets a thread
+        // and runtime of its own. FORCE disconnects services still running.
+        let admin_url = self.admin_url.clone();
+        let databases = self.databases.clone();
+        let dropped = std::thread::spawn(move || -> anyhow::Result<()> {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(async {
+                    let admin = sqlx::PgPool::connect(&admin_url).await?;
+                    for name in databases {
+                        sqlx::query(&format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
+                            .execute(&admin)
+                            .await?;
+                    }
+                    admin.close().await;
+                    Ok(())
+                })
+        })
+        .join();
+        if let Ok(Err(error)) = dropped {
+            tracing::warn!(?error, "couldn't drop test databases");
+        }
     }
 }
 
@@ -685,7 +728,7 @@ impl Services {
         dir: &std::path::Path,
         options: ServiceOptions,
     ) -> anyhow::Result<Self> {
-        let postgres = Postgres::start(dir).await?;
+        let postgres = Postgres::start().await?;
         let xpub = Xpriv::from_mnemonic(SERVICE_MNEMONIC)?.account().xpub();
         let (key_env, public_key) = match options.payout_key {
             PayoutKey::Local => {

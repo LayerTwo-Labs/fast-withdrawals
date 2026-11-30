@@ -45,8 +45,6 @@ allow = [
     "ISC",
     "MIT",
     "MITNFA",
-    # postgresql_embedded, for the integration tests.
-    "PostgreSQL",
     "Unicode-3.0",
     "Zlib",
 ]

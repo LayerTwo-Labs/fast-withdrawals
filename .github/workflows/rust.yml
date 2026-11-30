@@ -128,6 +128,20 @@ jobs:
     name: Integration tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # Same image as docker-compose.yml. The tests connect at the default
+    # 127.0.0.1:5432.
+    services:
+      postgres:
+        image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -145,22 +159,11 @@ jobs:
         with:
           path: .integration-deps
           key: integration-deps-${{ runner.os }}-${{ hashFiles('rust/scripts/setup_integration_tests.sh') }}
-      - name: Cache Postgres binaries
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.theseus
-          key: postgresql-embedded-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
-      # Built in a step of its own, so dependency build scripts don't see the
-      # token below.
       - name: Download dependencies and build
         run: |
           ./scripts/setup_integration_tests.sh
           cargo build --locked --bins --example integration_tests
       - name: Run integration tests
-        env:
-          # postgresql_embedded fetches Postgres from GitHub releases. The
-          # harness doesn't pass it on to the processes under test.
-          GITHUB_TOKEN: ${{ github.token }}
         run: ./scripts/run_integration_tests.sh
       - name: Upload process logs
         if: failure()

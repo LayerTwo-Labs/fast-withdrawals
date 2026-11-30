@@ -26,7 +26,6 @@ http = { workspace = true }
 jsonwebtoken = { workspace = true }
 libtest-mimic = { workspace = true }
 parking_lot = { workspace = true }
-postgresql_embedded = { workspace = true }
 reqwest = { workspace = true }
 reserve-port = { workspace = true }
 serde_json = { workspace = true }

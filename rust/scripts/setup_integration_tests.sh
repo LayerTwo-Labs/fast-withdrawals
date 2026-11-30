@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Download integration-test dependencies and write integrationtests.env.
-# Idempotent: cached artifacts are reused. Postgres is fetched at runtime by
-# postgresql_embedded (cached under ~/.theseus).
+# Idempotent: cached artifacts are reused. Postgres is not downloaded: the
+# tests expect a server running (`docker compose up -d`).
 set -euo pipefail
 
 RUST_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

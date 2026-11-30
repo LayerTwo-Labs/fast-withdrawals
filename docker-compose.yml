@@ -1,0 +1,22 @@
+# Postgres for development and the integration tests (`just test-it`).
+# Start with `docker compose up -d`. Each test creates and drops databases
+# of its own; nothing here is kept across restarts.
+services:
+  postgres:
+    # The major version Cloud SQL and RDS run. Keep in sync with the
+    # integration job in .github/workflows/rust.yml.
+    image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    environment:
+      POSTGRES_PASSWORD: postgres
+    # Many tests run at once, each with its own services and pools. Durability
+    # doesn't matter for test data.
+    command: ["postgres", "-c", "max_connections=500", "-c", "fsync=off", "-c", "synchronous_commit=off"]
+    ports:
+      - "127.0.0.1:5432:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+      timeout: 5s
+      retries: 15

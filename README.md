@@ -110,13 +110,16 @@ see `--help` on each binary.
 ## Development
 
 Needs Rust, [just](https://github.com/casey/just), [buf](https://buf.build)
-and, for the integration tests, SoftHSM (`brew install softhsm`).
+and, for the integration tests, SoftHSM (`brew install softhsm`) and Docker.
 
 ```sh
 just test       # clippy and unit tests
+docker compose up -d   # Postgres for the integration tests
 just test-it    # integration tests against a local regtest stack
 just proto      # regenerate code after editing proto/
 ```
 
 On first run, the integration tests download bitcoind, the BIP300/301
 enforcer and Thunder and build electrs, and run them alongside the services.
+Each test gets databases of its own on the Postgres from `docker compose`, or
+the server at `FASTWITHDRAW_IT_DATABASE_URL`.
