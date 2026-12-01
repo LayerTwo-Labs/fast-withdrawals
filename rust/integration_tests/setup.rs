@@ -573,7 +573,8 @@ impl Postgres {
         let id = uuid::Uuid::new_v4().simple().to_string();
         let databases = [format!("it_{id}_api"), format!("it_{id}_wallet")];
         for name in &databases {
-            sqlx::query(&format!("CREATE DATABASE {name}"))
+            // Names are built from a UUID, so safe to interpolate.
+            sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
                 .execute(&admin)
                 .await
                 .with_context(|| format!("create database {name}"))?;
@@ -607,9 +608,11 @@ impl Drop for Postgres {
                 .block_on(async {
                     let admin = sqlx::PgPool::connect(&admin_url).await?;
                     for name in databases {
-                        sqlx::query(&format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
-                            .execute(&admin)
-                            .await?;
+                        sqlx::query(sqlx::AssertSqlSafe(format!(
+                            "DROP DATABASE IF EXISTS {name} WITH (FORCE)"
+                        )))
+                        .execute(&admin)
+                        .await?;
                     }
                     admin.close().await;
                     Ok(())

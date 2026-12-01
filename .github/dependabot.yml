@@ -41,6 +41,16 @@ updates:
         update-types:
           - "minor"
           - "patch"
+      # Breaking bumps (dependabot counts 0.x -> 0.y as one) land in a
+      # single PR to fix up together. thunder_types stays on its own PR,
+      # since it also needs the THUNDER_SHA256 sums updated (see above).
+      cargo-major:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "thunder_types"
+        update-types:
+          - "major"
 
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -50,10 +60,11 @@ updates:
       default-days: 7
     open-pull-requests-limit: 10
     groups:
-      actions-minor-and-patch:
-        update-types:
-          - "minor"
-          - "patch"
+      # Action majors are mostly Node runtime bumps with no workflow
+      # changes needed, so every update goes in one PR.
+      actions:
+        patterns:
+          - "*"
 
   # Base images in rust/Dockerfile are pinned by digest; dependabot moves
   # the tag and digest together.
