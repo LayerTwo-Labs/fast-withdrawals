@@ -430,6 +430,7 @@ pub async fn service(config: &Config) -> anyhow::Result<Service> {
     );
     let db = connect_db(config, 5).await.context("connect to Postgres")?;
     store::migrate(&db).await.context("migrate")?;
+    check_xpub(&db, &config.thunder_xpub).await?;
     Ok(Service::new(Parts {
         db,
         thunder: thunder::Client::new(&config.thunder_url, config.thunder_scan_depth),
@@ -439,6 +440,28 @@ pub async fn service(config: &Config) -> anyhow::Result<Service> {
         network: config.network,
         policy,
     }))
+}
+
+/// Refuses an xpub that doesn't derive the newest quote's address: a wrong
+/// key, or a cutover (`thunder-xpub migrate`) below indexes
+/// already handed out, would quote addresses the wallet won't recognize, or
+/// that the sweep can't spend.
+async fn check_xpub(db: &sqlx::PgPool, xpub: &thunder::Xpub) -> anyhow::Result<()> {
+    let Some((index, stored)) = store::latest_address(db)
+        .await
+        .context("read the newest quote")?
+    else {
+        return Ok(());
+    };
+    let derived = xpub.address(index)?.to_string();
+    anyhow::ensure!(
+        derived == stored,
+        "THUNDER_XPUB derives {derived} for receive index {index}, but that quote has {stored}: \
+         wrong xpub, or its cutover ({}) is not above the indexes already in use",
+        xpub.cutover()
+            .map_or_else(|| "none".to_owned(), |cutover| cutover.to_string())
+    );
+    Ok(())
 }
 
 /// The public API's schema (not the internal service's), served over gRPC

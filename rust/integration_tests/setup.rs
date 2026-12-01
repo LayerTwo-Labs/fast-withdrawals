@@ -4,14 +4,14 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use anyhow::{Context as _, anyhow, bail};
+use anyhow::{Context as _, bail};
 use bitcoin::secp256k1::{Secp256k1, SecretKey};
 use connectrpc::client::{CallOptions, ClientConfig, HttpClient};
 use fastwithdraw_proto::{
     internal_connect::InternalServiceClient, v1_connect::FastWithdrawalServiceClient,
     wallet_connect::WalletServiceClient,
 };
-use fastwithdraw_thunder::{Xpriv, Xpub};
+use fastwithdraw_thunder::{Scheme, Xpriv, Xpub};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -539,16 +539,29 @@ impl Thunder {
         )
         .await?;
         mainchain.mine(1).await?;
+        let mut received = false;
         for _ in 0..3 {
             self.bmm(mainchain).await?;
             let balance: Value = self.rpc.call("balance", json!([])).await?;
             if balance["available_sats"].as_u64().unwrap_or_default() >= sats {
-                return Ok(());
+                received = true;
+                break;
             }
         }
-        Err(anyhow!("Thunder wallet never received the deposit"))
+        if !received {
+            bail!("Thunder wallet never received the deposit");
+        }
+        // The balance counts the deposit right away, but Thunder only spends
+        // it once the mainchain tip its next block builds on is
+        // DEPOSIT_MATURITY blocks past the deposit's.
+        mainchain.mine(DEPOSIT_MATURITY).await?;
+        self.bmm(mainchain).await
     }
 }
+
+/// thunder_types' `transaction::outpoint::DEPOSIT_MATURITY`, in mainchain
+/// blocks.
+const DEPOSIT_MATURITY: u32 = 50;
 
 /// The Postgres server the tests run against: the dev compose file's, or
 /// CI's service container.
@@ -732,7 +745,9 @@ impl Services {
         options: ServiceOptions,
     ) -> anyhow::Result<Self> {
         let postgres = Postgres::start().await?;
-        let xpub = Xpriv::from_mnemonic(SERVICE_MNEMONIC)?.account().xpub();
+        let xpub = Xpriv::from_mnemonic(Scheme::Current, SERVICE_MNEMONIC)?
+            .account()
+            .xpub();
         let (key_env, public_key) = match options.payout_key {
             PayoutKey::Local => {
                 let secret = SecretKey::from_slice(&[0x11; 32])?;

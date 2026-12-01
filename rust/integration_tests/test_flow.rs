@@ -9,7 +9,7 @@ use fastwithdraw_proto::{
     v1::{CreateWithdrawalRequest, GetServiceInfoRequest, SubmitPaymentRequest, WithdrawalStatus},
     wallet::{PayRequest, RegisterQuoteRequest, TickRequest as WalletTickRequest},
 };
-use fastwithdraw_thunder::Xpriv;
+use fastwithdraw_thunder::{Scheme, Xpriv};
 use serde_json::{Value, json};
 
 use crate::{
@@ -23,7 +23,9 @@ pub async fn thunder_derivation(context: TestContext, bins: BinPaths) -> anyhow:
     let dir = test_dir(context.name)?;
     let mainchain = Mainchain::start(&context, &bins, &dir).await?;
     let thunder = Thunder::start(&context, &bins, &dir, &mainchain, Some(SERVICE_MNEMONIC)).await?;
-    let xpub = Xpriv::from_mnemonic(SERVICE_MNEMONIC)?.account().xpub();
+    let xpub = Xpriv::from_mnemonic(Scheme::Current, SERVICE_MNEMONIC)?
+        .account()
+        .xpub();
     for index in 1..=5 {
         let address: String = thunder.rpc.call("get_new_address", json!([])).await?;
         ensure!(

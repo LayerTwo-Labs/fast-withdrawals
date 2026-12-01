@@ -3,5 +3,5 @@
 
 pub mod rpc;
 
-pub use fastwithdraw_thunder_keys::{self as keys, Address, Xpriv, Xpub};
+pub use fastwithdraw_thunder_keys::{self as keys, Address, Scheme, Xpriv, Xpub};
 pub use rpc::{BlockRef, Client, OutPoint, Payment};

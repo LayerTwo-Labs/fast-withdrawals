@@ -107,6 +107,27 @@ L2 key on an offline machine with
 prints the xpub the services need. Every setting is an environment variable;
 see `--help` on each binary.
 
+### Moving a cold key to Thunder 0.19 derivation
+
+Thunder 0.19 derives different keys from the same mnemonic than 0.18 did.
+An xpub made before 0.19 still works, but its addresses aren't the ones
+Thunder 0.19's wallet shows for that mnemonic. To switch without
+stranding quotes already handed out:
+
+1. Pick a cutover index above every receive index in use, eg.
+   `SELECT last_value + 1000 FROM l2_index_seq`, to leave room for quotes
+   made until the deploy.
+2. On the offline machine:
+   `thunder-xpub migrate CUTOVER < mnemonic.txt`. Check that the legacy xpub
+   it prints is the `THUNDER_XPUB` in use now.
+3. Set the new xpub as `THUNDER_XPUB` on both the api and the wallet, and
+   deploy both together. Indexes below the cutover keep their addresses;
+   later ones match Thunder 0.19. The api refuses to start if the newest
+   quote's address doesn't match, eg. because the cutover was too low.
+
+`thunder-sweep` signs payments to either kind of address with the same
+mnemonic.
+
 ## Development
 
 Needs Rust, [just](https://github.com/casey/just), [buf](https://buf.build)

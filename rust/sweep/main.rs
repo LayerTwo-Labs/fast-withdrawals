@@ -22,7 +22,7 @@ use connectrpc::client::{CallOptions, ClientConfig, HttpClient};
 use fastwithdraw_proto::{
     internal::ListPaidIndexesRequest, internal_connect::InternalServiceClient,
 };
-use fastwithdraw_thunder::{Xpriv, Xpub, rpc};
+use fastwithdraw_thunder::{Scheme, Xpriv, Xpub, rpc};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thunder_types::{
     Address, AuthorizedTransaction, GetValue as _, Output, OutputContent, PointedOutput,
@@ -151,8 +151,11 @@ async fn main() -> anyhow::Result<()> {
             let plan: Plan = read(&plan)?;
             let mut mnemonic = zeroize::Zeroizing::new(String::new());
             std::io::stdin().read_to_string(&mut mnemonic)?;
-            let account = Xpriv::from_mnemonic(mnemonic.trim())?.account();
-            let (signed, summary) = sign(&account, plan, destination, max_fee_sats)?;
+            let accounts = [Scheme::Current, Scheme::Legacy].map(|scheme| {
+                Xpriv::from_mnemonic(scheme, mnemonic.trim()).map(|key| key.account())
+            });
+            let [current, legacy] = accounts;
+            let (signed, summary) = sign(&[current?, legacy?], plan, destination, max_fee_sats)?;
             write_new(&out, &signed)?;
             report(&format!("{summary}\nwrote {}", out.display()))
         }
@@ -277,10 +280,11 @@ async fn plan(
     })
 }
 
-/// Signs `plan` after checking that every input is ours and the transaction
-/// pays only `destination`, with at most `max_fee_sats` left as fee.
+/// Signs `plan` after checking that every input is ours under one of
+/// `accounts` and the transaction pays only `destination`, with at most
+/// `max_fee_sats` left as fee.
 fn sign(
-    account: &Xpriv,
+    accounts: &[Xpriv],
     plan: Plan,
     destination: Address,
     max_fee_sats: u64,
@@ -295,7 +299,6 @@ fn sign(
         inputs.len(),
         transaction.inputs.len()
     );
-    let xpub = account.xpub();
     let mut total: u64 = 0;
     let mut keys = Vec::with_capacity(inputs.len());
     for ((outpoint, utxo_hash), input) in transaction.inputs.iter().zip(&inputs) {
@@ -309,11 +312,20 @@ fn sign(
             hash(&pointed) == *utxo_hash,
             "input {outpoint} doesn't match its listed output"
         );
-        ensure!(
-            xpub.address(input.l2_index)?.0 == input.output.address.0,
-            "input {outpoint} isn't paid to receive index {}",
-            input.l2_index
-        );
+        let account = accounts
+            .iter()
+            .find(|account| {
+                account
+                    .xpub()
+                    .address(input.l2_index)
+                    .is_ok_and(|address| address.0 == input.output.address.0)
+            })
+            .with_context(|| {
+                format!(
+                    "input {outpoint} isn't paid to receive index {}",
+                    input.l2_index
+                )
+            })?;
         let OutputContent::Value(value) = input.output.content else {
             bail!("input {outpoint} isn't a plain value");
         };
