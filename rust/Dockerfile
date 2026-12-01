@@ -47,7 +47,7 @@ ENTRYPOINT ["/bin/fastwithdraw-api"]
 
 # Debian rather than distroless: vendor PKCS#11 modules are loaded at runtime
 # and usually need glibc and OpenSSL. Mount the module and signer config.
-FROM debian:bookworm-slim@sha256:7ff6ba31527b9e336162fa061746c366c4b2032f4d2cff2078bea43f78efe3f8 AS wallet
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS wallet
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates libssl3 \
     && rm -rf /var/lib/apt/lists/* \
