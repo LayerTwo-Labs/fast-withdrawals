@@ -36,19 +36,19 @@ case "$OS-$ARCH" in
         TARGET="x86_64-unknown-linux-gnu"
         BITCOIN_PATCHED_SHA256="22191481bb9b7fb3fc6ea86b51bd842d6d3ebcca70f1331c9d534c61c6b99085"
         ENFORCER_SHA256="d392067b6ffecc2832ae110b15704162ae64bce33360198e6aab6efa69d705f8"
-        THUNDER_SHA256="68717682e3bb0af604c48e0d55ad60d60b24089338b60c7e22100087521a9e9a"
+        THUNDER_SHA256="5c60041184a2fc7ab788ffa01c54b1d0e4ebaeaaee530ba29c4d07b1c291489f"
         ;;
     darwin-x86_64)
         TARGET="x86_64-apple-darwin"
         BITCOIN_PATCHED_SHA256="ca107eb36121969ff220eeb896ca991fee9eb72d0ae28a47884eacd3898fcced"
         ENFORCER_SHA256="b3742ffc0e30ac0e64aa709bebf7a89e053eb389f0ebb885e51c1f5b50487d04"
-        THUNDER_SHA256="1e8d7d54a87c5067edb1a13cf1bbae974119f4dbf7c8827d67a520d85f7dca05"
+        THUNDER_SHA256="a4856b571ef054960d9a624239eb69b3e9b0a390a80f6a1b01f2fccae6c8be3a"
         ;;
     darwin-arm64)
         TARGET="aarch64-apple-darwin"
         BITCOIN_PATCHED_SHA256="d3e335b82eb9578dd3f473e2b5bf52d03baf9f947da1ffe21084d1d68637c1e2"
         ENFORCER_SHA256="23fa86314ccdf73dfd635b7c30bc4a53ceec7c240433d45291c2bdf78a5bb0ed"
-        THUNDER_SHA256="c565f424c3aae1ecff372685e84e1f1960545c1f9b6d359b8eb0f6300e2bcf7a"
+        THUNDER_SHA256="a3fa307368614af2aaacf87854b315e6eb13720259c182e4a3bb98cc2b50bb8f"
         ;;
     *) echo "unsupported platform: $OS-$ARCH" >&2; exit 1 ;;
 esac

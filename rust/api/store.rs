@@ -228,6 +228,16 @@ pub async fn next_index(db: &PgPool) -> Result<u32, Error> {
     u32::try_from(index).map_err(|_| Error::Internal(anyhow::anyhow!("L2 index exhausted")))
 }
 
+/// The receive index and address of the most recent quote, if any.
+pub async fn latest_address(db: &PgPool) -> Result<Option<(u32, String)>, Error> {
+    let row: Option<(i64, String)> = sqlx::query_as(
+        "SELECT l2_index, l2_address FROM withdrawals ORDER BY l2_index DESC LIMIT 1",
+    )
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(|(index, address)| (to_u32(index), address)))
+}
+
 /// Receive indexes of paid-out withdrawals, ascending.
 pub async fn paid_indexes(db: &PgPool) -> Result<Vec<u32>, Error> {
     let indexes: Vec<i64> =

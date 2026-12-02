@@ -64,7 +64,7 @@ temp-dir = "0.2.0"
 thiserror = "2"
 # Thunder's types, for the sweep tool. The tag is also the Thunder release the
 # integration tests run (scripts/setup_integration_tests.sh reads it from here).
-thunder_types = { git = "https://github.com/LayerTwo-Labs/thunder-rust", tag = "v0.18.3" }
+thunder_types = { git = "https://github.com/LayerTwo-Labs/thunder-rust", tag = "v0.19.3" }
 tokio = { version = "1", features = ["macros", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.20", features = ["env-filter", "json"] }
