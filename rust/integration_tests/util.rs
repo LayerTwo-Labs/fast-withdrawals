@@ -171,7 +171,7 @@ pub fn test_root() -> PathBuf {
 
 /// Removes a passed test's directories; failed tests keep theirs for
 /// inspection. Best effort: its processes may still be exiting.
-fn remove_test_dirs(name: &str) {
+pub fn remove_test_dirs(name: &str) {
     let Ok(entries) = std::fs::read_dir(test_root()) else {
         return;
     };
@@ -290,6 +290,25 @@ impl Process {
             Some(status) => Err(anyhow!("{} exited: {status}", self.name)),
             None => Ok(()),
         }
+    }
+
+    /// Shuts the process down cleanly with SIGINT, the one signal bitcoind,
+    /// electrs and the enforcer all handle by flushing their state, and
+    /// waits for it to exit.
+    pub async fn interrupt(self, timeout: Duration) -> anyhow::Result<()> {
+        let pid = self.pid.context("no pid")?;
+        let status = tokio::process::Command::new("kill")
+            .args(["-INT", &pid.to_string()])
+            .status()
+            .await?;
+        anyhow::ensure!(status.success(), "kill -INT {pid}: {status}");
+        wait_for(&format!("{} to exit", self.name), timeout, || async {
+            match &*self.exited.lock() {
+                Some(_) => Ok(()),
+                None => Err(anyhow!("still running")),
+            }
+        })
+        .await
     }
 }
 

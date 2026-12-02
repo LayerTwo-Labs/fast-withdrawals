@@ -245,13 +245,15 @@ pub async fn liquidity_limits(context: TestContext, bins: BinPaths) -> anyhow::R
 /// honored.
 pub async fn quote_expiry(context: TestContext, bins: BinPaths) -> anyhow::Result<()> {
     let stack = Stack::start(context, bins, |options| {
-        options.api_env.push(("QUOTE_TTL_SECS", "10".to_owned()));
+        options.api_env.push(("QUOTE_TTL_SECS", "2".to_owned()));
     })
     .await?;
     stack.fund().await?;
     let quote = stack.quote(100_000).await?;
 
-    tokio::time::sleep(Duration::from_secs(11)).await;
+    // Nothing needs the quote open after this, so a short TTL only shortens
+    // the wait.
+    tokio::time::sleep(Duration::from_secs(3)).await;
     stack.tick().await?;
     expect_status(
         &stack.get(&quote.withdrawal_id).await?,

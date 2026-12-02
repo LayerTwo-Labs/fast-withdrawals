@@ -8,7 +8,9 @@ cd "$RUST_ROOT"
 if [ ! -f integrationtests.env ]; then
     ./scripts/setup_integration_tests.sh
 fi
-# All features: the scheduler ID token test needs `gcp-auth`.
-cargo build --locked --bins --all-features
+# All features: the scheduler ID token test needs `gcp-auth`. The binaries
+# and the runner are built in one go with the same features, so the crates
+# they share are compiled once, and `cargo run` below has nothing to rebuild.
+cargo build --locked --all-features --bins --example integration_tests
 FASTWITHDRAW_INTEGRATION_TEST_ENV="$RUST_ROOT/integrationtests.env" \
-    cargo run --locked --example integration_tests -- "$@"
+    cargo run --locked --all-features --example integration_tests -- "$@"
