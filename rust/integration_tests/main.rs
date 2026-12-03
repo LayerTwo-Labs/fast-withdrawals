@@ -1,8 +1,11 @@
 //! Integration test runner. Run with `just test-it [FILTER]`.
 
 use fastwithdraw_integration_tests::{
+    setup::CHAIN_TEMPLATE_NAME,
     tests,
-    util::{BinPaths, Failures, LogRegistry, display_timings, kill_live_children},
+    util::{
+        BinPaths, Failures, LogRegistry, display_timings, kill_live_children, remove_test_dirs,
+    },
 };
 
 /// Kills child processes on SIGINT/SIGTERM, where no destructors run.
@@ -50,5 +53,9 @@ async fn main() -> anyhow::Result<std::process::ExitCode> {
     let conclusion = tokio::task::spawn_blocking(move || libtest_mimic::run(&args, trials)).await?;
     display_timings(started.elapsed());
     failures.display();
+    // Kept when anything failed: a failure may have come from it.
+    if !conclusion.has_failed() {
+        remove_test_dirs(CHAIN_TEMPLATE_NAME);
+    }
     Ok(conclusion.exit_code())
 }

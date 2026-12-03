@@ -89,6 +89,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust
+          # PR caches are only visible to that PR, and ~700 MB each pushes
+          # master's out of the 10 GB Actions cache. PRs restore master's.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - run: cargo fmt --all -- --check
       - run: cargo test --workspace --all-features --locked
 
@@ -119,6 +122,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust
+          # PR caches are only visible to that PR, and ~700 MB each pushes
+          # master's out of the 10 GB Actions cache. PRs restore master's.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
           key: ${{ matrix.name }}
       - env:
           FLAGS: ${{ matrix.flags }}
@@ -155,17 +161,33 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust
-      # bitcoind, the enforcer, Thunder and a source-built electrs.
-      - name: Cache integration-test dependencies
+          # PR caches are only visible to that PR, and ~700 MB each pushes
+          # master's out of the 10 GB Actions cache. PRs restore master's.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      # electrs is built from source (5-7 minutes), so it gets a cache of its
+      # own, keyed on just its version: bumping bitcoind, the enforcer or
+      # Thunder doesn't rebuild it.
+      - name: electrs cache key
+        id: electrs
+        run: echo "key=$(grep -E '^ELECTRS_(VERSION|COMMIT)=' scripts/setup_integration_tests.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Cache electrs
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .integration-deps
-          key: integration-deps-${{ runner.os }}-${{ hashFiles('rust/scripts/setup_integration_tests.sh') }}
-      - name: Download dependencies and build
-        run: |
-          ./scripts/setup_integration_tests.sh
-          cargo build --locked --bins --example integration_tests
-      - name: Run integration tests
+          path: .integration-deps/electrs-*
+          key: integration-electrs-${{ runner.os }}-${{ runner.arch }}-${{ steps.electrs.outputs.key }}
+      # bitcoind, the enforcer and Thunder: downloads, whose versions are in
+      # the script and (Thunder's) in Cargo.toml.
+      - name: Cache downloaded dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .integration-deps
+            !.integration-deps/electrs-*
+          key: integration-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/scripts/setup_integration_tests.sh', 'rust/Cargo.toml') }}
+      - name: Download dependencies
+        run: ./scripts/setup_integration_tests.sh
+      # Builds the binaries and the runner with the same features, once.
+      - name: Build and run integration tests
         run: ./scripts/run_integration_tests.sh
       - name: Upload process logs
         if: failure()
@@ -206,6 +228,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust
+          # PR caches are only visible to that PR, and ~700 MB each pushes
+          # master's out of the 10 GB Actions cache. PRs restore master's.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Run the ignored real-KMS test
         env:
           FASTWITHDRAW_KMS_TX_KEY: ${{ vars.FASTWITHDRAW_KMS_TX_KEY }}
@@ -240,6 +265,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust
+          # PR caches are only visible to that PR, and ~700 MB each pushes
+          # master's out of the 10 GB Actions cache. PRs restore master's.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Run the ignored real-AWS-KMS test
         env:
           FASTWITHDRAW_AWS_KMS_TX_KEY: ${{ vars.FASTWITHDRAW_AWS_KMS_TX_KEY }}

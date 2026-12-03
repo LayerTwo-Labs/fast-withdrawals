@@ -91,8 +91,12 @@ jobs:
             RUST_VERSION=${{ steps.rust-version.outputs.version }}
             FEATURES=${{ matrix.variant.features }}
           outputs: type=image,name=${{ env.REGISTRY }}/fastwithdraw-${{ matrix.target }},push-by-digest=true,name-canonical=true,push=${{ env.PUSH }}
-          cache-from: type=gha,scope=${{ matrix.target }}${{ matrix.variant.suffix }}-${{ env.PLATFORM_PAIR }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.target }}${{ matrix.variant.suffix }}-${{ env.PLATFORM_PAIR }}
+          # The layer cache lives in GHCR, not the Actions cache: twelve
+          # builds' layers come to ~5 GB a run, which crowded out the Rust and
+          # integration-test caches under the repo's 10 GB Actions limit.
+          # Only master writes it; PRs build on master's layers.
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/fastwithdraw-${{ matrix.target }}:buildcache${{ matrix.variant.suffix }}-${{ env.PLATFORM_PAIR }}
+          cache-to: ${{ github.ref == 'refs/heads/master' && format('type=registry,ref={0}/fastwithdraw-{1}:buildcache{2}-{3},mode=max,image-manifest=true,oci-mediatypes=true', env.REGISTRY, matrix.target, matrix.variant.suffix, env.PLATFORM_PAIR) || '' }}
       - name: Export digest
         if: env.PUSH == 'true'
         env:

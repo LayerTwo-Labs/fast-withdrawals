@@ -302,7 +302,7 @@ pub async fn fee_bump(context: TestContext, bins: BinPaths) -> anyhow::Result<()
 
     // A block passes it over, as if its fee rate were far too low.
     let bitcoind = &stack.mainchain.bitcoind;
-    stack.mainchain.mine_empty().await?;
+    stack.mainchain.mine_empty(1).await?;
     ensure!(stack.in_mempool(&original).await, "original was mined");
     stack
         .services
@@ -455,13 +455,13 @@ pub async fn stuck_payout_alert(context: TestContext, bins: BinPaths) -> anyhow:
     )?;
 
     let stuck = "payouts_stuck".to_owned();
-    stack.mainchain.mine_empty().await?;
+    stack.mainchain.mine_empty(1).await?;
     stack.wallet_tick().await?;
     ensure!(
         !stack.open_alerts(Service::Wallet).await?.contains(&stuck),
         "payouts_stuck alert before a bump was due"
     );
-    stack.mainchain.mine_empty().await?;
+    stack.mainchain.mine_empty(1).await?;
     stack.wallet_tick().await?;
     ensure!(
         stack.open_alerts(Service::Wallet).await?.contains(&stuck),

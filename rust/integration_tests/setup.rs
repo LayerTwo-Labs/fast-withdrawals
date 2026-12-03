@@ -175,10 +175,32 @@ pub struct Mainchain {
 }
 
 impl Mainchain {
+    /// Starts a mainchain in `dir` from a copy of the run's chain template,
+    /// so each test skips mining and activating Thunder.
     pub async fn start(
         context: &TestContext,
         bins: &BinPaths,
         dir: &std::path::Path,
+    ) -> anyhow::Result<Self> {
+        let template = chain_template(context, bins).await?;
+        for component in CHAIN_COMPONENTS {
+            copy_dir(&template.join(component), &dir.join(component))
+                .with_context(|| format!("copying the chain template's {component}"))?;
+        }
+        let mainchain = Self::launch(context, bins, dir, false).await?;
+        mainchain.synced().await?;
+        mainchain.wait_enforcer_funds().await?;
+        Ok(mainchain)
+    }
+
+    /// Starts bitcoind, electrs and the enforcer in `dir`. `fresh` means an
+    /// empty `dir`: the chain is then mined and Thunder's slot activated;
+    /// otherwise `dir` holds a stopped template's data.
+    async fn launch(
+        context: &TestContext,
+        bins: &BinPaths,
+        dir: &std::path::Path,
+        fresh: bool,
     ) -> anyhow::Result<Self> {
         let mut processes = Vec::new();
 
@@ -211,12 +233,17 @@ impl Mainchain {
             node.call::<Value>("getblockchaininfo", json!([])).await
         })
         .await?;
-        node.call::<Value>("createwallet", json!(["w"])).await?;
         let bitcoind = JsonRpc::new(format!("http://127.0.0.1:{rpc_port}/wallet/w"), true);
-        let address: String = bitcoind.call("getnewaddress", json!([])).await?;
-        bitcoind
-            .call::<Value>("generatetoaddress", json!([101, address]))
-            .await?;
+        if fresh {
+            node.call::<Value>("createwallet", json!(["w"])).await?;
+            let address: String = bitcoind.call("getnewaddress", json!([])).await?;
+            bitcoind
+                .call::<Value>("generatetoaddress", json!([101, address]))
+                .await?;
+        } else {
+            node.call::<Value>("loadwallet", json!(["w"])).await?;
+        }
+        let height: u32 = node.call("getblockcount", json!([])).await?;
 
         let electrum_port = reserve_port()?;
         let http_port = reserve_port()?;
@@ -242,14 +269,14 @@ impl Mainchain {
         )?);
         let esplora_url = format!("http://127.0.0.1:{http_port}");
         wait_for("electrs", Duration::from_secs(120), || async {
-            let height: u32 = reqwest::get(format!("{esplora_url}/blocks/tip/height"))
+            let electrs_height: u32 = reqwest::get(format!("{esplora_url}/blocks/tip/height"))
                 .await?
                 .text()
                 .await?
                 .trim()
                 .parse()?;
-            if height < 101 {
-                bail!("electrs at height {height}");
+            if electrs_height < height {
+                bail!("electrs at height {electrs_height}");
             }
             Ok(())
         })
@@ -295,9 +322,21 @@ impl Mainchain {
             enforcer_grpc_port,
             processes,
         };
-        mainchain.activate_thunder().await?;
-        mainchain.fund_enforcer().await?;
+        if fresh {
+            mainchain.activate_thunder().await?;
+            mainchain.fund_enforcer().await?;
+        }
         Ok(mainchain)
+    }
+
+    /// Stops the processes cleanly, so their data directories can be copied.
+    async fn shut_down(mut self) -> anyhow::Result<()> {
+        // Dependents first: the enforcer reads electrs and bitcoind, electrs
+        // reads bitcoind.
+        while let Some(process) = self.processes.pop() {
+            process.interrupt(Duration::from_secs(60)).await?;
+        }
+        Ok(())
     }
 
     pub fn check_running(&self) -> anyhow::Result<()> {
@@ -352,13 +391,17 @@ impl Mainchain {
         self.synced().await
     }
 
-    /// Mines a block with no transactions, straight through bitcoind.
-    pub async fn mine_empty(&self) -> anyhow::Result<()> {
+    /// Mines blocks with no transactions, straight through bitcoind,
+    /// waiting for the enforcer and electrs only before and after them: much
+    /// faster than `mine` when the blocks needn't carry anything.
+    pub async fn mine_empty(&self, blocks: u32) -> anyhow::Result<()> {
         self.synced().await?;
-        let _block: Value = self
-            .bitcoind
-            .call("generateblock", json!([self.enforcer_address, []]))
-            .await?;
+        for _ in 0..blocks {
+            let _block: Value = self
+                .bitcoind
+                .call("generateblock", json!([self.enforcer_address, []]))
+                .await?;
+        }
         self.synced().await
     }
 
@@ -383,6 +426,10 @@ impl Mainchain {
             .call::<Value>("generatetoaddress", json!([101, self.enforcer_address]))
             .await?;
         self.synced().await?;
+        self.wait_enforcer_funds().await
+    }
+
+    async fn wait_enforcer_funds(&self) -> anyhow::Result<()> {
         wait_for(
             "enforcer wallet funds",
             Duration::from_secs(120),
@@ -553,8 +600,9 @@ impl Thunder {
         }
         // The balance counts the deposit right away, but Thunder only spends
         // it once the mainchain tip its next block builds on is
-        // DEPOSIT_MATURITY blocks past the deposit's.
-        mainchain.mine(DEPOSIT_MATURITY).await?;
+        // DEPOSIT_MATURITY blocks past the deposit's. Those blocks only need
+        // to exist, so they skip the enforcer's block template.
+        mainchain.mine_empty(DEPOSIT_MATURITY).await?;
         self.bmm(mainchain).await
     }
 }
@@ -873,6 +921,72 @@ async fn spawn_wallet(
     )?;
     wait_healthy(&process, port).await?;
     Ok((process, port))
+}
+
+/// The directories a mainchain keeps its data in, in `Mainchain::launch`'s
+/// `dir`.
+const CHAIN_COMPONENTS: [&str; 3] = ["bitcoind", "electrs", "enforcer"];
+
+/// A stopped mainchain, mined and with Thunder's slot active and the
+/// enforcer wallet funded, that `Mainchain::start` copies for each test.
+/// Setting one up costs more than most tests (on a fresh regtest chain the
+/// first 101 blocks alone take seconds), and every test needs the same one.
+///
+/// Built once per run, not cached across runs: block timestamps would age,
+/// and an old enough tip puts bitcoind back in initial block download.
+static CHAIN_TEMPLATE: tokio::sync::OnceCell<Result<PathBuf, String>> =
+    tokio::sync::OnceCell::const_new();
+
+/// Name of the template's directory under `util::test_root`.
+pub const CHAIN_TEMPLATE_NAME: &str = "chain_template";
+
+async fn chain_template(
+    context: &TestContext,
+    bins: &BinPaths,
+) -> anyhow::Result<&'static std::path::Path> {
+    CHAIN_TEMPLATE
+        .get_or_init(|| async {
+            let context = TestContext {
+                name: CHAIN_TEMPLATE_NAME,
+                logs: context.logs.clone(),
+            };
+            let dir = test_dir(CHAIN_TEMPLATE_NAME).map_err(|err| format!("{err:#}"))?;
+            let build = async {
+                Mainchain::launch(&context, bins, &dir, true)
+                    .await?
+                    .shut_down()
+                    .await
+            };
+            // Every test that needs a chain fails with this error, so it
+            // points at the logs rather than repeating them. The directory
+            // is kept: the run fails.
+            match build.await {
+                Ok(()) => Ok(dir),
+                Err(err) => Err(format!("{err:#} (process logs in {})", dir.display())),
+            }
+        })
+        .await
+        .as_deref()
+        .map_err(|err| anyhow::anyhow!("building the chain template: {err}"))
+}
+
+/// Copies directory `from` to `to`, leaving out process logs.
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name == "stdout.txt" || name == "stderr.txt" {
+            continue;
+        }
+        let target = to.join(&name);
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
 }
 
 /// A per-test directory, removed if the test passes.
