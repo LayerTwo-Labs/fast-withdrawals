@@ -4417,8 +4417,8 @@ dependencies = [
 
 [[package]]
 name = "thunder_types"
-version = "0.19.3"
-source = "git+https://github.com/LayerTwo-Labs/thunder-rust?tag=v0.19.3#b0d354481be66d839cabf6d14004fd6b188057d8"
+version = "0.19.4"
+source = "git+https://github.com/LayerTwo-Labs/thunder-rust?tag=v0.19.4#9818efeaf0bfda2f22016a03da641815cc1e356d"
 dependencies = [
  "bitcoin",
  "blake3",
