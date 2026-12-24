@@ -34,8 +34,8 @@ bytes = "1"
 crc32c = "0.6"
 cryptoki = "0.12.1"
 clap = { version = "4.5", features = ["derive", "env"] }
-connectrpc = "0.9"
-connectrpc-reflection = "0.9"
+connectrpc = "0.10"
+connectrpc-reflection = "0.10"
 curve25519-dalek = { version = "5.1.0", features = ["rand_core"] }
 dotenvy = "0.15.7"
 ed25519-dalek = { version = "3.0.0", features = ["rand_core"] }
